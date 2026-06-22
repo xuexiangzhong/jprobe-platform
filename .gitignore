@@ -1,0 +1,126 @@
+# =========================
+# Maven / Java
+# =========================
+target/
+**/target/
+*.class
+hs_err_pid*
+replay_pid*
+
+# Maven release / flatten
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+buildNumber.properties
+.mvn/timing.properties
+.flattened-pom.xml
+
+# =========================
+# IDE
+# =========================
+.idea/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+.factorypath
+.springBeans
+.sts4-cache
+out/
+bin/
+*.swp
+*.swo
+*~
+.vscode/
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/settings.json
+
+# =========================
+# OS
+# =========================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# =========================
+# Node / Frontend (jprobe-console)
+# =========================
+node_modules/
+**/node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+.npm
+.eslintcache
+.parcel-cache
+.turbo
+coverage/
+*.local
+
+# 保留 lock 文件以便 CI/团队依赖一致
+# package-lock.json  — 需提交，勿忽略
+# pnpm-lock.yaml     — 需提交，勿忽略
+
+# =========================
+# 日志与诊断产物
+# =========================
+*.log
+logs/
+*.hprof
+*.jfr
+*.dump
+
+# =========================
+# 运行时数据 / 本地数据库
+# =========================
+data/
+*.db
+*.lock.db
+*.trace.db
+*.mv.db
+
+# Probe IPC 临时文件（若落在项目目录内）
+jprobe-ipc-*.port
+
+# =========================
+# 环境变量与密钥（切勿提交）
+# =========================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+credentials.json
+secrets/
+
+# =========================
+# 测试 / 覆盖率
+# =========================
+.jacoco/
+jacoco.exec
+surefire-reports/
+failsafe-reports/
+test-output/
+*.lcov
+
+# =========================
+# 编辑器 / 工具
+# =========================
+.cursor/
+*.bak
+*.tmp
+*.temp
