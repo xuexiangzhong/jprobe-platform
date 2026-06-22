@@ -1,0 +1,102 @@
+package com.jprobe.server.router;
+
+import com.jprobe.protocol.agent.AgentRegistration;
+import org.springframework.web.socket.WebSocketSession;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Agent 与实例注册表（内存实现，Phase 1）。
+ */
+public class AgentRegistry {
+
+    private final Map<String, AgentConnection> agents = new ConcurrentHashMap<>();
+    private final Map<String, String> instanceToAgent = new ConcurrentHashMap<>();
+
+    public void register(AgentRegistration registration, WebSocketSession session) {
+        update(registration, session);
+    }
+
+    public void update(AgentRegistration registration, WebSocketSession session) {
+        AgentConnection existing = agents.get(registration.getAgentId());
+        if (existing != null && existing.registration().getInstances() != null) {
+            for (AgentRegistration.InstanceInfo instance : existing.registration().getInstances()) {
+                instanceToAgent.remove(instance.getInstanceId(), registration.getAgentId());
+            }
+        }
+
+        AgentConnection connection = new AgentConnection(registration.getAgentId(), session, registration);
+        agents.put(registration.getAgentId(), connection);
+        if (registration.getInstances() != null) {
+            for (AgentRegistration.InstanceInfo instance : registration.getInstances()) {
+                instanceToAgent.put(instance.getInstanceId(), registration.getAgentId());
+            }
+        }
+    }
+
+    public void unregister(String agentId) {
+        AgentConnection removed = agents.remove(agentId);
+        if (removed != null && removed.registration().getInstances() != null) {
+            for (AgentRegistration.InstanceInfo instance : removed.registration().getInstances()) {
+                instanceToAgent.remove(instance.getInstanceId(), agentId);
+            }
+        }
+    }
+
+    public Optional<AgentConnection> findByAgentId(String agentId) {
+        return Optional.ofNullable(agents.get(agentId));
+    }
+
+    public Optional<AgentConnection> findByInstanceId(String instanceId) {
+        String agentId = instanceToAgent.get(instanceId);
+        if (agentId == null) {
+            return Optional.empty();
+        }
+        return findByAgentId(agentId);
+    }
+
+    public List<AgentRegistration.InstanceInfo> listInstances() {
+        List<AgentRegistration.InstanceInfo> instances = new ArrayList<>();
+        for (AgentConnection connection : agents.values()) {
+            if (connection.registration().getInstances() != null) {
+                instances.addAll(connection.registration().getInstances());
+            }
+        }
+        return instances;
+    }
+
+    public List<Map<String, Object>> listInstanceViews() {
+        List<Map<String, Object>> views = new ArrayList<>();
+        for (AgentConnection connection : agents.values()) {
+            String hostname = connection.registration().getHost() != null
+                    ? connection.registration().getHost().getHostname() : "unknown";
+            String agentId = connection.agentId();
+            if (connection.registration().getInstances() == null) {
+                continue;
+            }
+            for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("instanceId", instance.getInstanceId());
+                view.put("pid", instance.getPid());
+                view.put("mainClass", instance.getMainClass());
+                view.put("jvmVersion", instance.getJvmVersion());
+                view.put("startTime", instance.getStartTime());
+                view.put("probeVersion", instance.getProbeVersion());
+                view.put("status", instance.getStatus());
+                view.put("appName", instance.getAppName());
+                view.put("hostname", hostname);
+                view.put("agentId", agentId);
+                views.add(view);
+            }
+        }
+        return views;
+    }
+
+    public record AgentConnection(String agentId, WebSocketSession session, AgentRegistration registration) {
+    }
+}
