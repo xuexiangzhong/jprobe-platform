@@ -33,7 +33,10 @@ public class ThreadTopPlugin implements CapabilityPlugin {
     public CapabilityResponse execute(CapabilityRequest request, CapabilityContext context) {
         try {
             int limit = PluginParams.integer(request, "limit", 5);
-            List<Map<String, Object>> threads = threadService.topThreads(limit);
+            boolean light = PluginParams.bool(request, "light", false);
+            List<Map<String, Object>> threads = light
+                    ? threadService.topThreadsLight(limit)
+                    : threadService.topThreads(limit);
             return CapabilityResponses.ok(id(), Maps.of("threads", threads, "count", threads.size()), objectMapper);
         } catch (Exception e) {
             return CapabilityResponses.error(id(), "CAPABILITY_FAILED", e.getMessage());

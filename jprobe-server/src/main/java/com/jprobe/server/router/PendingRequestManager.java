@@ -38,10 +38,12 @@ public class PendingRequestManager {
         }
     }
 
-    public Envelope await(CompletableFuture<Envelope> future, long timeoutMs) throws Exception {
+    public Envelope await(String requestId, CompletableFuture<Envelope> future, long timeoutMs) throws Exception {
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
+            pending.remove(requestId);
+            future.cancel(true);
             throw new TimeoutException("Request timed out after " + timeoutMs + "ms");
         }
     }

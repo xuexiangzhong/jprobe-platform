@@ -34,6 +34,8 @@ jprobe:
     websocket:
       agent-path: /ws/agent
       heartbeat-interval-ms: 30000
+      heartbeat-timeout-ms: 90000
+      heartbeat-check-interval-ms: 10000
 
 logging:
   level:

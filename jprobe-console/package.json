@@ -10,8 +10,11 @@
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",
+    "@vueuse/core": "^14.3.0",
     "ant-design-vue": "^4.2.3",
+    "axios": "^1.18.1",
     "echarts": "^6.1.0",
+    "pinia": "^3.0.4",
     "vue": "^3.4.27",
     "vue-echarts": "^8.0.1",
     "vue-router": "^4.3.2"

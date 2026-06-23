@@ -1,3 +1,6 @@
+import { apiUrl } from '@/apiBase'
+import { http } from '@/utils/http'
+
 export interface InstanceInfo {
   instanceId: string
   pid: number
@@ -13,7 +16,7 @@ export interface InstanceInfo {
   agentId?: string
 }
 
-export interface AgentInfo {
+export interface AgentSummary {
   agentId: string
   hostname?: string
   ip?: string
@@ -21,6 +24,10 @@ export interface AgentInfo {
   agentVersion?: string
   instanceCount: number
   attachedCount: number
+}
+
+/** @deprecated 列表页请使用 AgentSummary + fetchAgentInstances */
+export interface AgentInfo extends AgentSummary {
   instances: InstanceInfo[]
 }
 
@@ -41,59 +48,39 @@ export interface AuditLogEntry {
   createdAt: string
 }
 
+export { apiBaseUrl, apiUrl, consoleWsUrl, wsBaseUrl } from '@/apiBase'
+
 function apiToken(): string {
   return import.meta.env.VITE_JPROBE_TOKEN ?? ''
 }
 
-function authHeaders(): Record<string, string> {
-  const token = apiToken()
-  if (!token) return {}
-  return {
-    Authorization: `Bearer ${token}`,
-    'X-JProbe-Token': token,
-  }
-}
-
-async function readApiError(res: Response): Promise<string> {
-  try {
-    const json = await res.json()
-    if (typeof json.message === 'string' && json.message) {
-      return json.message
-    }
-    if (typeof json.error === 'string' && json.error) {
-      return json.error
-    }
-  } catch {
-    // ignore parse errors
-  }
-  return `HTTP ${res.status}`
-}
-
 export async function fetchInstances(): Promise<InstanceInfo[]> {
-  const res = await fetch('/api/v1/instances', { headers: authHeaders() })
-  if (!res.ok) {
-    throw new Error(await readApiError(res))
-  }
-  const json = await res.json()
-  return json.instances ?? []
+  const { data } = await http.get<{ instances: InstanceInfo[] }>('/api/v1/instances')
+  return data.instances ?? []
 }
 
+export async function fetchAgentSummaries(): Promise<AgentSummary[]> {
+  const { data } = await http.get<{ agents: AgentSummary[] }>('/api/v1/agents')
+  return data.agents ?? []
+}
+
+export async function fetchAgentInstances(agentId: string): Promise<InstanceInfo[]> {
+  const { data } = await http.get<{ instances: InstanceInfo[] }>(
+    `/api/v1/agents/${encodeURIComponent(agentId)}/instances`,
+  )
+  return data.instances ?? []
+}
+
+/** @deprecated 请使用 fetchAgentSummaries */
 export async function fetchAgents(): Promise<AgentInfo[]> {
-  const res = await fetch('/api/v1/agents', { headers: authHeaders() })
-  if (!res.ok) {
-    throw new Error(await readApiError(res))
-  }
-  const json = await res.json()
-  return json.agents ?? []
+  return fetchAgentSummaries() as Promise<AgentInfo[]>
 }
 
 export async function fetchAuditLogs(limit = 100): Promise<AuditLogEntry[]> {
-  const res = await fetch(`/api/v1/audit/logs?limit=${limit}`, { headers: authHeaders() })
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`)
-  }
-  const json = await res.json()
-  return json.logs ?? []
+  const { data } = await http.get<{ logs: AuditLogEntry[] }>('/api/v1/audit/logs', {
+    params: { limit },
+  })
+  return data.logs ?? []
 }
 
 export async function invokeCapability<T>(
@@ -102,22 +89,12 @@ export async function invokeCapability<T>(
   params?: Record<string, unknown>,
   timeoutMs = 30_000,
 ): Promise<CapabilityResponse<T>> {
-  const res = await fetch(
+  const { data } = await http.post<CapabilityResponse<T>>(
     `/api/v1/instances/${instanceId}/capabilities/${capabilityId}/invoke`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders(),
-      },
-      body: JSON.stringify({ params: params ?? {}, timeoutMs }),
-    },
+    { params: params ?? {}, timeoutMs },
+    { timeout: timeoutMs + 5_000 },
   )
-  if (!res.ok) {
-    const err = await res.json()
-    throw new Error(err.message ?? `HTTP ${res.status}`)
-  }
-  return res.json()
+  return data
 }
 
 export function wsTokenQuery(): string {
@@ -126,15 +103,15 @@ export function wsTokenQuery(): string {
 }
 
 export function heapDumpDownloadUrl(instanceId: string, dumpId: string): string {
-  return `/api/v1/instances/${encodeURIComponent(instanceId)}/dumps/${encodeURIComponent(dumpId)}${wsTokenQuery()}`
+  return `${apiUrl(`/api/v1/instances/${encodeURIComponent(instanceId)}/dumps/${encodeURIComponent(dumpId)}`)}${wsTokenQuery()}`
 }
 
 export async function downloadHeapDumpFile(instanceId: string, dumpId: string, fileName: string) {
-  const res = await fetch(heapDumpDownloadUrl(instanceId, dumpId), { headers: authHeaders() })
-  if (!res.ok) {
-    throw new Error(await readApiError(res))
-  }
-  const blob = await res.blob()
+  const res = await http.get(heapDumpDownloadUrl(instanceId, dumpId), {
+    responseType: 'blob',
+    baseURL: '',
+  })
+  const blob = res.data as Blob
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

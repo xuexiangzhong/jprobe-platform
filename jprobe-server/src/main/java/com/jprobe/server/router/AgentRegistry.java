@@ -1,6 +1,9 @@
 package com.jprobe.server.router;
 
 import com.jprobe.protocol.agent.AgentRegistration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.util.ArrayList;
@@ -15,6 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class AgentRegistry {
 
+    private static final Logger log = LoggerFactory.getLogger(AgentRegistry.class);
+
     private final Map<String, AgentConnection> agents = new ConcurrentHashMap<>();
     private final Map<String, String> instanceToAgent = new ConcurrentHashMap<>();
 
@@ -23,28 +28,49 @@ public class AgentRegistry {
     }
 
     public void update(AgentRegistration registration, WebSocketSession session) {
+        long now = System.currentTimeMillis();
         AgentConnection existing = agents.get(registration.getAgentId());
-        if (existing != null && existing.registration().getInstances() != null) {
-            for (AgentRegistration.InstanceInfo instance : existing.registration().getInstances()) {
-                instanceToAgent.remove(instance.getInstanceId(), registration.getAgentId());
-            }
+        if (existing != null) {
+            replaceSessionIfNeeded(existing, session);
+            clearInstanceMappings(existing, registration.getAgentId());
         }
 
-        AgentConnection connection = new AgentConnection(registration.getAgentId(), session, registration);
+        long registeredAt = existing != null ? existing.registeredAt() : now;
+        AgentConnection connection = new AgentConnection(
+                registration.getAgentId(), session, registration, now, registeredAt);
         agents.put(registration.getAgentId(), connection);
-        if (registration.getInstances() != null) {
-            for (AgentRegistration.InstanceInfo instance : registration.getInstances()) {
-                instanceToAgent.put(instance.getInstanceId(), registration.getAgentId());
+        bindInstances(registration);
+    }
+
+    public void touchHeartbeat(String agentId) {
+        AgentConnection existing = agents.get(agentId);
+        if (existing == null) {
+            return;
+        }
+        agents.put(agentId, existing.withLastHeartbeatAt(System.currentTimeMillis()));
+    }
+
+    public List<String> evictStale(long timeoutMs) {
+        long now = System.currentTimeMillis();
+        List<String> evicted = new ArrayList<>();
+        for (Map.Entry<String, AgentConnection> entry : agents.entrySet()) {
+            AgentConnection connection = entry.getValue();
+            if (now - connection.lastHeartbeatAt() < timeoutMs) {
+                continue;
+            }
+            if (agents.remove(entry.getKey(), connection)) {
+                evicted.add(entry.getKey());
+                removeInstanceMappings(connection);
+                closeSessionQuietly(connection.session(), CloseStatus.SESSION_NOT_RELIABLE.withReason("Heartbeat timeout"));
             }
         }
+        return evicted;
     }
 
     public void unregister(String agentId) {
         AgentConnection removed = agents.remove(agentId);
-        if (removed != null && removed.registration().getInstances() != null) {
-            for (AgentRegistration.InstanceInfo instance : removed.registration().getInstances()) {
-                instanceToAgent.remove(instance.getInstanceId(), agentId);
-            }
+        if (removed != null) {
+            removeInstanceMappings(removed);
         }
     }
 
@@ -86,37 +112,115 @@ public class AgentRegistry {
         return views;
     }
 
+    public List<Map<String, Object>> listAgentSummaries() {
+        List<Map<String, Object>> views = new ArrayList<>();
+        for (AgentConnection connection : agents.values()) {
+            views.add(toAgentSummary(connection));
+        }
+        return views;
+    }
+
     public List<Map<String, Object>> listAgentViews() {
         List<Map<String, Object>> views = new ArrayList<>();
         for (AgentConnection connection : agents.values()) {
-            Map<String, Object> agentView = new LinkedHashMap<>();
-            agentView.put("agentId", connection.agentId());
-
-            AgentRegistration.HostInfo host = connection.registration().getHost();
-            if (host != null) {
-                agentView.put("hostname", host.getHostname());
-                agentView.put("ip", host.getIp());
-                agentView.put("os", host.getOs());
-                agentView.put("agentVersion", host.getAgentVersion());
-            }
-
-            List<Map<String, Object>> instanceViews = new ArrayList<>();
-            int attachedCount = 0;
-            String hostname = host != null ? host.getHostname() : "unknown";
-            if (connection.registration().getInstances() != null) {
-                for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
-                    instanceViews.add(toInstanceView(instance, hostname, connection.agentId()));
-                    if ("attached".equals(instance.getStatus())) {
-                        attachedCount++;
-                    }
-                }
-            }
-            agentView.put("instances", instanceViews);
-            agentView.put("instanceCount", instanceViews.size());
-            agentView.put("attachedCount", attachedCount);
+            Map<String, Object> agentView = new LinkedHashMap<>(toAgentSummary(connection));
+            agentView.put("instances", listInstanceViewsForConnection(connection));
             views.add(agentView);
         }
         return views;
+    }
+
+    public Optional<List<Map<String, Object>>> listAgentInstances(String agentId) {
+        return findByAgentId(agentId).map(this::listInstanceViewsForConnection);
+    }
+
+    private void replaceSessionIfNeeded(AgentConnection existing, WebSocketSession newSession) {
+        WebSocketSession oldSession = existing.session();
+        if (oldSession == newSession || oldSession == null || !oldSession.isOpen()) {
+            return;
+        }
+        closeSessionQuietly(oldSession, CloseStatus.NORMAL.withReason("Replaced by new connection"));
+        log.info("Closed stale WebSocket session for agent {}", existing.agentId());
+    }
+
+    private void bindInstances(AgentRegistration registration) {
+        if (registration.getInstances() == null) {
+            return;
+        }
+        for (AgentRegistration.InstanceInfo instance : registration.getInstances()) {
+            instanceToAgent.put(instance.getInstanceId(), registration.getAgentId());
+        }
+    }
+
+    private void clearInstanceMappings(AgentConnection existing, String agentId) {
+        if (existing.registration().getInstances() == null) {
+            return;
+        }
+        for (AgentRegistration.InstanceInfo instance : existing.registration().getInstances()) {
+            instanceToAgent.remove(instance.getInstanceId(), agentId);
+        }
+    }
+
+    private void removeInstanceMappings(AgentConnection connection) {
+        if (connection.registration().getInstances() == null) {
+            return;
+        }
+        for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
+            instanceToAgent.remove(instance.getInstanceId(), connection.agentId());
+        }
+    }
+
+    private static void closeSessionQuietly(WebSocketSession session, CloseStatus status) {
+        if (session == null || !session.isOpen()) {
+            return;
+        }
+        try {
+            session.close(status);
+        } catch (Exception e) {
+            log.debug("Failed to close WebSocket session {}: {}", session.getId(), e.getMessage());
+        }
+    }
+
+    private List<Map<String, Object>> listInstanceViewsForConnection(AgentConnection connection) {
+        List<Map<String, Object>> instanceViews = new ArrayList<>();
+        AgentRegistration.HostInfo host = connection.registration().getHost();
+        String hostname = host != null ? host.getHostname() : "unknown";
+        if (connection.registration().getInstances() != null) {
+            for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
+                instanceViews.add(toInstanceView(instance, hostname, connection.agentId()));
+            }
+        }
+        return instanceViews;
+    }
+
+    private Map<String, Object> toAgentSummary(AgentConnection connection) {
+        Map<String, Object> agentView = new LinkedHashMap<>();
+        agentView.put("agentId", connection.agentId());
+        agentView.put("connected", connection.session() != null && connection.session().isOpen());
+        agentView.put("registeredAt", connection.registeredAt());
+        agentView.put("lastHeartbeatAt", connection.lastHeartbeatAt());
+
+        AgentRegistration.HostInfo host = connection.registration().getHost();
+        if (host != null) {
+            agentView.put("hostname", host.getHostname());
+            agentView.put("ip", host.getIp());
+            agentView.put("os", host.getOs());
+            agentView.put("agentVersion", host.getAgentVersion());
+        }
+
+        int attachedCount = 0;
+        int instanceCount = 0;
+        if (connection.registration().getInstances() != null) {
+            instanceCount = connection.registration().getInstances().size();
+            for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
+                if ("attached".equals(instance.getStatus())) {
+                    attachedCount++;
+                }
+            }
+        }
+        agentView.put("instanceCount", instanceCount);
+        agentView.put("attachedCount", attachedCount);
+        return agentView;
     }
 
     private static Map<String, Object> toInstanceView(AgentRegistration.InstanceInfo instance,
@@ -137,6 +241,15 @@ public class AgentRegistry {
         return view;
     }
 
-    public record AgentConnection(String agentId, WebSocketSession session, AgentRegistration registration) {
+    public record AgentConnection(
+            String agentId,
+            WebSocketSession session,
+            AgentRegistration registration,
+            long lastHeartbeatAt,
+            long registeredAt
+    ) {
+        AgentConnection withLastHeartbeatAt(long heartbeatAt) {
+            return new AgentConnection(agentId, session, registration, heartbeatAt, registeredAt);
+        }
     }
 }

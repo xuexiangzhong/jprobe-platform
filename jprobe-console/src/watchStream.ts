@@ -1,13 +1,14 @@
-import { wsTokenQuery } from '@/api'
+import { consoleWsUrl, wsTokenQuery } from '@/api'
+import { InteractionCommand } from '@/interactionCommands'
 
 export type WatchStreamMessage =
-  | { type: 'connected'; consoleSessionId: string }
-  | { type: 'subscribed'; watchSessionId: string }
-  | { type: 'unsubscribed'; watchSessionId: string }
-  | { type: 'watch.event'; watchSessionId: string; event: WatchEventPayload }
-  | { type: 'watch.complete'; watchSessionId: string }
-  | { type: 'pong' }
-  | { type: 'error'; message: string }
+  | { type: typeof InteractionCommand.CONSOLE_CONNECTED; consoleSessionId: string }
+  | { type: typeof InteractionCommand.CONSOLE_SUBSCRIBED; watchSessionId: string }
+  | { type: typeof InteractionCommand.CONSOLE_UNSUBSCRIBED; watchSessionId: string }
+  | { type: typeof InteractionCommand.CONSOLE_WATCH_EVENT; watchSessionId: string; event: WatchEventPayload }
+  | { type: typeof InteractionCommand.CONSOLE_WATCH_COMPLETE; watchSessionId: string }
+  | { type: typeof InteractionCommand.CONSOLE_WS_PONG }
+  | { type: typeof InteractionCommand.CONSOLE_ERROR; message: string }
 
 export interface WatchEventPayload {
   sequence: number
@@ -33,8 +34,7 @@ export class WatchStreamClient {
   }
 
   private openSocket() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const url = `${protocol}//${window.location.host}/ws/console${wsTokenQuery()}`
+    const url = `${consoleWsUrl()}${wsTokenQuery()}`
     this.ws = new WebSocket(url)
 
     this.ws.onmessage = (evt) => {
@@ -66,11 +66,15 @@ export class WatchStreamClient {
   }
 
   subscribe(instanceId: string, watchSessionId: string) {
-    this.send({ action: 'subscribe', instanceId, watchSessionId })
+    this.send({
+      action: InteractionCommand.CONSOLE_SUBSCRIBE,
+      instanceId,
+      watchSessionId,
+    })
   }
 
   unsubscribe(watchSessionId: string) {
-    this.send({ action: 'unsubscribe', watchSessionId })
+    this.send({ action: InteractionCommand.CONSOLE_UNSUBSCRIBE, watchSessionId })
   }
 
   private send(payload: Record<string, string>) {

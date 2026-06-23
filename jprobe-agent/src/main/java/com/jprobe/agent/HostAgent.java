@@ -3,12 +3,14 @@ package com.jprobe.agent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.jprobe.agent.attach.ProbeAttacher;
+import com.jprobe.agent.executor.AgentCommandExecutor;
 import com.jprobe.agent.registry.InstanceTracker;
 import com.jprobe.agent.registry.JvmProcessInfo;
 import com.jprobe.agent.registry.LocalJvmDiscovery;
 import com.jprobe.agent.transport.HostAgentWsClient;
 import com.jprobe.agent.util.JvmVersionSupport;
 import com.jprobe.core.util.Compat;
+import com.jprobe.protocol.command.InteractionCommand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,7 +24,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 宿主机 Agent：发现本机 JVM、Attach Probe、向 Server 注册全部实例。
+ * 宿主机 Agent：本机 JVM 发现、Attach、诊断执行。
+ * <p>
+ * 单机模式下可独立完成排查；联网模式下额外向 Server 注册并响应远程指令。
  */
 public class HostAgent {
 
@@ -43,6 +47,7 @@ public class HostAgent {
     private final LocalJvmDiscovery discovery = new LocalJvmDiscovery();
     private final InstanceTracker instanceTracker = new InstanceTracker();
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    private final AgentCommandExecutor commandExecutor = new AgentCommandExecutor(instanceTracker, objectMapper);
     private final ScheduledExecutorService scanner = Executors.newSingleThreadScheduledExecutor(new java.util.concurrent.ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
@@ -61,38 +66,76 @@ public class HostAgent {
         this.options = options;
     }
 
-    public void start() {
-        Path probeJar = ProbeJarResolver.resolve(options, HostAgent.class);
-        probeAttacher = new ProbeAttacher(probeJar);
+    public InstanceTracker getInstanceTracker() {
+        return instanceTracker;
+    }
 
+    public AgentCommandExecutor getCommandExecutor() {
+        return commandExecutor;
+    }
+
+    /** 联网模式：连接 Server 并定时同步。 */
+    public void start() {
+        if (!options.isServerEnabled()) {
+            startStandalone();
+            return;
+        }
+        initProbeAttacher();
         wsClient = new HostAgentWsClient(
                 options.getServerUrl(),
                 options.getAgentId(),
                 instanceTracker,
+                commandExecutor,
                 objectMapper,
                 new Runnable() {
                     @Override
                     public void run() {
-                        scanAndAttach();
+                        scanOnce();
                     }
                 }
         );
 
-        scanAndAttach();
+        scanOnce();
         wsClient.start();
+        startScanner(true);
+        log.info("Host Agent started (connected mode), probeJar={}", probeAttacher);
+    }
 
+    /** 单机常驻：仅本机扫描与 Attach，不连接 Server。 */
+    public void startStandalone() {
+        initProbeAttacher();
+        scanOnce();
+        startScanner(false);
+        log.info("Host Agent started (standalone mode), probeJar={}", probeAttacher);
+    }
+
+    /** 本地一次性命令：扫描 + Attach，不启动后台线程。 */
+    public void startLocalOnly() {
+        initProbeAttacher();
+        scanOnce();
+    }
+
+    public void scanOnce() {
+        scanAndAttach();
+    }
+
+    private void initProbeAttacher() {
+        if (probeAttacher == null) {
+            Path probeJar = ProbeJarResolver.resolve(options, HostAgent.class);
+            probeAttacher = new ProbeAttacher(probeJar);
+        }
+    }
+
+    private void startScanner(final boolean syncToServer) {
         scanner.scheduleAtFixedRate(new Runnable() {
             @Override
             public void run() {
-                scanAndSync();
+                scanOnce();
+                if (syncToServer && wsClient != null) {
+                    wsClient.publishInstances(InteractionCommand.AGENT_HEARTBEAT);
+                }
             }
         }, SCAN_INTERVAL_SECONDS, SCAN_INTERVAL_SECONDS, TimeUnit.SECONDS);
-        log.info("Host Agent started, attach probeJar={}", probeJar);
-    }
-
-    private void scanAndSync() {
-        scanAndAttach();
-        wsClient.publishInstances("heartbeat");
     }
 
     private void scanAndAttach() {
@@ -114,7 +157,7 @@ public class HostAgent {
             InstanceTracker.ManagedInstance existing = instanceTracker.get(instanceId);
             if (existing != null && existing.isAttached()) {
                 instanceTracker.upsert(process, instanceId, existing.getStatus(), existing.getIpcPort(), null);
-                wsClient.registerIpcClient(instanceId, existing.getIpcPort());
+                commandExecutor.registerIpcClient(instanceId, existing.getIpcPort());
                 continue;
             }
 
@@ -136,7 +179,7 @@ public class HostAgent {
                 } else {
                     try {
                         ipcPort = probeAttacher.attach(process.pid(), instanceId, process.jvmVersion());
-                        wsClient.registerIpcClient(instanceId, ipcPort);
+                        commandExecutor.registerIpcClient(instanceId, ipcPort);
                         status = "attached";
                         log.info("Attached instance pid={}, app={}, jps={}, instanceId={}",
                                 process.pid(), process.appName(), process.jpsName(), instanceId);
@@ -159,9 +202,7 @@ public class HostAgent {
         }
 
         for (String removedInstanceId : instanceTracker.removeExcept(activePids)) {
-            if (wsClient != null) {
-                wsClient.unregisterIpcClient(removedInstanceId);
-            }
+            commandExecutor.unregisterIpcClient(removedInstanceId);
             log.info("Removed stale instance: {}", removedInstanceId);
         }
     }

@@ -21,9 +21,23 @@ public final class AgentStartupOptions {
     private boolean help;
     private boolean autoAttach = true;
     private boolean replaceRunning;
+    private boolean standalone;
 
     public boolean isHelp() {
         return help;
+    }
+
+    public boolean isStandalone() {
+        return standalone;
+    }
+
+    public void enableStandalone() {
+        this.standalone = true;
+    }
+
+    /** 是否连接 Server（standalone 模式为 false）。 */
+    public boolean isServerEnabled() {
+        return !standalone && isConfigured();
     }
 
     public boolean isConfigured() {
@@ -94,6 +108,8 @@ public final class AgentStartupOptions {
                 options.autoAttach = false;
             } else if ("--replace".equals(arg)) {
                 options.replaceRunning = true;
+            } else if ("--standalone".equals(arg)) {
+                options.standalone = true;
             } else {
                 throw new IllegalArgumentException("Unknown argument: " + arg);
             }
@@ -199,6 +215,12 @@ public final class AgentStartupOptions {
         if (other.help) {
             this.help = true;
         }
+        if (other.replaceRunning) {
+            this.replaceRunning = true;
+        }
+        if (other.standalone) {
+            this.standalone = true;
+        }
         applyDefaults();
         return this;
     }
@@ -260,11 +282,14 @@ public final class AgentStartupOptions {
     public static void printUsage() {
         System.out.println("JProbe Agent\n");
         System.out.println("Usage:");
-        System.out.println("  java -jar jprobe-agent.jar --server <host:port> [options]\n");
+        System.out.println("  java -jar jprobe-agent.jar --server <host:port> [options]");
+        System.out.println("  java -jar jprobe-agent.jar --standalone [options]");
+        System.out.println("  java -jar jprobe-agent.jar local <command> [options]\n");
         System.out.println("Host Agent 模式（默认，Java 8+ 容器可直接运行，对标 arthas-boot）：");
-        System.out.println("  扫描本机 Java 进程，自动 Attach 并注册到控制面，无需修改业务启动命令。\n");
+        System.out.println("  扫描本机 Java 进程，自动 Attach；联网时注册到控制面。\n");
         System.out.println("Options:");
         System.out.println("  -s, --server <host:port>   控制面地址，如 127.0.0.1:9092");
+        System.out.println("      --standalone           单机模式：不连接 Server，本机独立完成排查");
         System.out.println("  -h, --host <ip>            控制面 IP");
         System.out.println("  -p, --port <port>          控制面端口");
         System.out.println("  -a, --app-name <name>      应用名称（javaagent 模式使用）");
@@ -274,6 +299,9 @@ public final class AgentStartupOptions {
         System.out.println("      --no-auto-attach       仅发现进程，不自动 Attach");
         System.out.println("      --replace              替换已在运行的 Host Agent（会先 kill 旧进程）");
         System.out.println("      --help                   显示帮助\n");
+        System.out.println("本地单机命令（无需 Server）：");
+        System.out.println("  local local.list                              列出本机 JVM");
+        System.out.println("  local local.invoke -i <id> -c <capability>  执行诊断能力\n");
         System.out.println("javaagent 模式:");
         System.out.println("  java -javaagent:jprobe-probe.jar=mode=ipc,... -jar app.jar\n");
         System.out.println("系统属性（可选）:");

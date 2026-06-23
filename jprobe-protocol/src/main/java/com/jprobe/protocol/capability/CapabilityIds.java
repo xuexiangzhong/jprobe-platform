@@ -1,73 +1,62 @@
 package com.jprobe.protocol.capability;
 
+import com.jprobe.protocol.command.InteractionCommand;
+
 /**
- * 全部 Capability ID 常量。
- * 完整说明见 docs/architecture/capabilities.md
+ * Capability ID 常量（兼容层，值来自 {@link InteractionCommand}）。
  */
 public final class CapabilityIds {
 
-    // JVM
-    public static final String DASHBOARD_SNAPSHOT = "dashboard.snapshot";
-    public static final String DASHBOARD_STREAM = "dashboard.stream";
-    public static final String JVM_INFO = "jvm.info";
+    public static final String DASHBOARD_SNAPSHOT = InteractionCommand.DASHBOARD_SNAPSHOT.getCode();
+    public static final String DASHBOARD_STREAM = InteractionCommand.DASHBOARD_STREAM.getCode();
+    public static final String JVM_INFO = InteractionCommand.JVM_INFO.getCode();
 
-    // Thread
-    public static final String THREAD_LIST = "thread.list";
-    public static final String THREAD_STACK = "thread.stack";
-    public static final String THREAD_DEADLOCK = "thread.deadlock";
-    public static final String THREAD_TOP = "thread.top";
+    public static final String THREAD_LIST = InteractionCommand.THREAD_LIST.getCode();
+    public static final String THREAD_STACK = InteractionCommand.THREAD_STACK.getCode();
+    public static final String THREAD_DEADLOCK = InteractionCommand.THREAD_DEADLOCK.getCode();
+    public static final String THREAD_TOP = InteractionCommand.THREAD_TOP.getCode();
 
-    // Environment
-    public static final String ENV_SYSPROP = "env.sysprop";
-    public static final String ENV_SYSENV = "env.sysenv";
-    public static final String ENV_VMOPTION = "env.vmoption";
+    public static final String ENV_SYSPROP = InteractionCommand.ENV_SYSPROP.getCode();
+    public static final String ENV_SYSENV = InteractionCommand.ENV_SYSENV.getCode();
+    public static final String ENV_VMOPTION = InteractionCommand.ENV_VMOPTION.getCode();
 
-    // Class
-    public static final String CLASS_SEARCH = "class.search";
-    public static final String CLASS_METHOD = "class.method";
-    public static final String CLASSLOADER_TREE = "classloader.tree";
-    public static final String CLASS_DUMP = "class.dump";
+    public static final String CLASS_SEARCH = InteractionCommand.CLASS_SEARCH.getCode();
+    public static final String CLASS_METHOD = InteractionCommand.CLASS_METHOD.getCode();
+    public static final String CLASSLOADER_TREE = InteractionCommand.CLASSLOADER_TREE.getCode();
+    public static final String CLASS_DUMP = InteractionCommand.CLASS_DUMP.getCode();
 
-    // Decompile
-    public static final String DECOMPILE_CLASS = "decompile.class";
+    public static final String DECOMPILE_CLASS = InteractionCommand.DECOMPILE_CLASS.getCode();
 
-    // Method trace
-    public static final String METHOD_WATCH = "method.watch";
-    public static final String METHOD_TRACE = "method.trace";
-    public static final String METHOD_MONITOR = "method.monitor";
-    public static final String STACK_CURRENT = "stack.current";
+    public static final String METHOD_WATCH = InteractionCommand.METHOD_WATCH.getCode();
+    public static final String METHOD_TRACE = InteractionCommand.METHOD_TRACE.getCode();
+    public static final String METHOD_MONITOR = InteractionCommand.METHOD_MONITOR.getCode();
+    public static final String STACK_CURRENT = InteractionCommand.STACK_CURRENT.getCode();
 
-    // Time tunnel
-    public static final String TIMETUNNEL_RECORD = "timetunnel.record";
-    public static final String TIMETUNNEL_REPLAY = "timetunnel.replay";
-    public static final String TIMETUNNEL_SEARCH = "timetunnel.search";
+    public static final String TIMETUNNEL_RECORD = InteractionCommand.TIMETUNNEL_RECORD.getCode();
+    public static final String TIMETUNNEL_REPLAY = InteractionCommand.TIMETUNNEL_REPLAY.getCode();
+    public static final String TIMETUNNEL_SEARCH = InteractionCommand.TIMETUNNEL_SEARCH.getCode();
 
-    // Memory
-    public static final String MEMORY_INFO = "memory.info";
-    public static final String MEMORY_HISTO = "memory.histo";
-    public static final String DUMP_HEAP = "dump.heap";
-    public static final String DUMP_HEAP_DOWNLOAD = "dump.heap.download";
-    public static final String DUMP_HEAP_CHUNK = "dump.heap.chunk";
+    public static final String MEMORY_INFO = InteractionCommand.MEMORY_INFO.getCode();
+    public static final String MEMORY_HISTO = InteractionCommand.MEMORY_HISTO.getCode();
+    public static final String DUMP_HEAP = InteractionCommand.DUMP_HEAP.getCode();
+    public static final String DUMP_HEAP_DOWNLOAD = InteractionCommand.DUMP_HEAP_DOWNLOAD.getCode();
+    public static final String DUMP_HEAP_CHUNK = InteractionCommand.DUMP_HEAP_CHUNK.getCode();
 
-    // Profiler
-    public static final String PROFILER_START = "profiler.start";
-    public static final String PROFILER_STOP = "profiler.stop";
-    public static final String PROFILER_STATUS = "profiler.status";
+    public static final String PROFILER_START = InteractionCommand.PROFILER_START.getCode();
+    public static final String PROFILER_STOP = InteractionCommand.PROFILER_STOP.getCode();
+    public static final String PROFILER_STATUS = InteractionCommand.PROFILER_STATUS.getCode();
 
-    // Hotswap
-    public static final String HOTSWAP_COMPILE = "hotswap.compile";
-    public static final String HOTSWAP_REDEFINE = "hotswap.redefine";
-    public static final String HOTSWAP_RETRANSFORM = "hotswap.retransform";
+    public static final String HOTSWAP_COMPILE = InteractionCommand.HOTSWAP_COMPILE.getCode();
+    public static final String HOTSWAP_REDEFINE = InteractionCommand.HOTSWAP_REDEFINE.getCode();
+    public static final String HOTSWAP_RETRANSFORM = InteractionCommand.HOTSWAP_RETRANSFORM.getCode();
 
-    // Logger
-    public static final String LOGGER_LIST = "logger.list";
-    public static final String LOGGER_SET_LEVEL = "logger.setLevel";
+    public static final String LOGGER_LIST = InteractionCommand.LOGGER_LIST.getCode();
+    public static final String LOGGER_SET_LEVEL = InteractionCommand.LOGGER_SET_LEVEL.getCode();
 
-    // Advanced
-    public static final String STATIC_GET = "static.get";
-    public static final String OGNL_EVAL = "ognl.eval";
-    public static final String MBEAN_INFO = "mbean.info";
-    public static final String VMTOOL_GET_INSTANCES = "vmtool.getInstances";
+    public static final String STATIC_GET = InteractionCommand.STATIC_GET.getCode();
+    public static final String OGNL_EVAL = InteractionCommand.OGNL_EVAL.getCode();
+    public static final String MBEAN_INFO = InteractionCommand.MBEAN_INFO.getCode();
+    public static final String VMTOOL_GET_INSTANCES = InteractionCommand.VMTOOL_GET_INSTANCES.getCode();
 
     private CapabilityIds() {
     }

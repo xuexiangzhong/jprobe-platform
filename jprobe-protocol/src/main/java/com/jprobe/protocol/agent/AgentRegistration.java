@@ -1,5 +1,7 @@
 package com.jprobe.protocol.agent;
 
+import com.jprobe.protocol.command.InteractionCommand;
+
 import java.util.List;
 
 /**
@@ -18,6 +20,14 @@ public class AgentRegistration {
 
     public void setAction(String action) {
         this.action = action;
+    }
+
+    public void setAction(InteractionCommand command) {
+        if (command != null && command.isAgentUplink()) {
+            this.action = command.getCode();
+        } else if (command != null) {
+            throw new IllegalArgumentException("Not an agent uplink command: " + command);
+        }
     }
 
     public String getAgentId() {

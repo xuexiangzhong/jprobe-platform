@@ -7,6 +7,7 @@ import com.jprobe.protocol.capability.CapabilityResponse;
 import com.jprobe.protocol.capability.InvokeMode;
 import com.jprobe.server.auth.CapabilityGuard;
 import com.jprobe.server.orchestrator.CapabilityOrchestrator;
+import com.jprobe.server.router.AgentCommandSender;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -61,6 +62,9 @@ public class CapabilityController {
         } catch (CapabilityOrchestrator.AgentOfflineException e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("code", "AGENT_OFFLINE", "message", e.getMessage()));
+        } catch (AgentCommandSender.AgentCommandException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("code", e.getCode(), "message", e.getMessage()));
         } catch (TimeoutException e) {
             return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
                     .body(Map.of("code", "CAPABILITY_TIMEOUT", "message", e.getMessage()));

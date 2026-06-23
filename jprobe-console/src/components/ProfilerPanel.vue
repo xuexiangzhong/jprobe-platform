@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { invokeCapability } from '@/api'
 
@@ -97,8 +97,6 @@ function parseTopStacks(data: string, limit = 20) {
       }
     })
 }
-
-onMounted(refreshStatus)
 
 defineExpose({ refreshStatus })
 </script>

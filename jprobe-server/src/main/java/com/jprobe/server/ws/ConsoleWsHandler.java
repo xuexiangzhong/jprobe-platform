@@ -2,6 +2,7 @@ package com.jprobe.server.ws;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jprobe.protocol.command.InteractionCommand;
 import com.jprobe.server.stream.StreamRelayService;
 import com.jprobe.server.stream.StreamSessionManager;
 import org.slf4j.Logger;
@@ -41,7 +42,7 @@ public class ConsoleWsHandler extends TextWebSocketHandler {
         session.getAttributes().put("consoleSessionId", consoleSessionId);
         sessionManager.registerConsole(consoleSessionId, session);
         sessionManager.sendMessage(consoleSessionId, Map.of(
-                "type", "connected",
+                "type", InteractionCommand.CONSOLE_CONNECTED.getCode(),
                 "consoleSessionId", consoleSessionId
         ));
         log.info("Console WS connected: {}", consoleSessionId);
@@ -53,39 +54,47 @@ public class ConsoleWsHandler extends TextWebSocketHandler {
         String action = payload.path("action").asText("");
         String consoleSessionId = (String) session.getAttributes().get("consoleSessionId");
 
-        switch (action) {
-            case "subscribe" -> {
+        InteractionCommand command = InteractionCommand.ofCode(action).orElse(null);
+        if (command == null) {
+            sendError(consoleSessionId, "Unknown action: " + action);
+            return;
+        }
+
+        switch (command) {
+            case CONSOLE_SUBSCRIBE -> {
                 String watchSessionId = payload.path("watchSessionId").asText("");
                 String instanceId = payload.path("instanceId").asText("");
                 if (watchSessionId.isBlank() || instanceId.isBlank()) {
-                    sessionManager.sendMessage(consoleSessionId, Map.of(
-                            "type", "error",
-                            "message", "watchSessionId and instanceId are required"
-                    ));
+                    sendError(consoleSessionId, "watchSessionId and instanceId are required");
                     return;
                 }
                 relayService.startWatchRelay(instanceId, watchSessionId, consoleSessionId);
                 sessionManager.sendMessage(consoleSessionId, Map.of(
-                        "type", "subscribed",
+                        "type", InteractionCommand.CONSOLE_SUBSCRIBED.getCode(),
                         "watchSessionId", watchSessionId
                 ));
             }
-            case "unsubscribe" -> {
+            case CONSOLE_UNSUBSCRIBE -> {
                 String watchSessionId = payload.path("watchSessionId").asText("");
                 if (!watchSessionId.isBlank()) {
                     relayService.stopWatchRelay(watchSessionId);
                 }
                 sessionManager.sendMessage(consoleSessionId, Map.of(
-                        "type", "unsubscribed",
+                        "type", InteractionCommand.CONSOLE_UNSUBSCRIBED.getCode(),
                         "watchSessionId", watchSessionId
                 ));
             }
-            case "ping" -> sessionManager.sendMessage(consoleSessionId, Map.of("type", "pong"));
-            default -> sessionManager.sendMessage(consoleSessionId, Map.of(
-                    "type", "error",
-                    "message", "Unknown action: " + action
-            ));
+            case CONSOLE_WS_PING -> sessionManager.sendMessage(consoleSessionId,
+                    Map.of("type", InteractionCommand.CONSOLE_WS_PONG.getCode()));
+            default -> sendError(consoleSessionId, "Unsupported action: " + action);
         }
+    }
+
+    private void sendError(String consoleSessionId, String message) {
+        sessionManager.sendMessage(consoleSessionId, Map.of(
+                "type", InteractionCommand.CONSOLE_ERROR.getCode(),
+                "message", message
+        ));
     }
 
     @Override

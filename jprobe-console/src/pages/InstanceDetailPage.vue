@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { message } from 'ant-design-vue'
@@ -73,6 +73,7 @@ const loading = ref(false)
 const activeTab = ref('dashboard')
 const envSubTab = ref('sysprop')
 
+const dashboardPanelRef = ref<InstanceType<typeof DashboardPanel>>()
 const threadPanelRef = ref<InstanceType<typeof ThreadPanel>>()
 const memoryPanelRef = ref<InstanceType<typeof MemoryPanel>>()
 const profilerPanelRef = ref<InstanceType<typeof ProfilerPanel>>()
@@ -219,12 +220,45 @@ async function decompileClass(className: string) {
   }
 }
 
-async function refreshAll() {
+async function loadActiveEnvSubTab() {
+  if (envSubTab.value === 'sysprop') await loadSysProps()
+  else if (envSubTab.value === 'sysenv') await loadSysEnv()
+  else await loadVmOptions()
+}
+
+async function loadActiveTabData() {
+  await nextTick()
+  const key = activeTab.value
+  if (key === 'dashboard' || key === 'watch' || key === 'monitor' || key === 'trace' || key === 'classes' || key === 'methods') {
+    return
+  }
+  if (key === 'threads') {
+    await threadPanelRef.value?.refresh()
+  } else if (key === 'memory') {
+    await memoryPanelRef.value?.refresh()
+  } else if (key === 'profiler') {
+    await profilerPanelRef.value?.refreshStatus()
+  } else if (key === 'jvm') {
+    await loadJvm()
+  } else if (key === 'env') {
+    await loadActiveEnvSubTab()
+  } else if (key === 'loggers') {
+    await loadLoggers()
+  } else if (key === 'classloader') {
+    await loadClassLoaders()
+  }
+}
+
+async function refreshCurrentTab() {
   loading.value = true
   try {
-    await loadJvm()
-    if (activeTab.value === 'threads') await threadPanelRef.value?.refresh()
-    if (activeTab.value === 'memory') await memoryPanelRef.value?.refresh()
+    const key = activeTab.value
+    if (key === 'dashboard') {
+      await nextTick()
+      await dashboardPanelRef.value?.refresh()
+    } else {
+      await loadActiveTabData()
+    }
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
@@ -232,16 +266,18 @@ async function refreshAll() {
   }
 }
 
-async function onTabChange(key: string | number) {
+async function onTabChange(_key: string | number) {
   try {
-    if (key === 'threads') await threadPanelRef.value?.refresh()
-    else if (key === 'memory') await memoryPanelRef.value?.refresh()
-    else if (key === 'env') {
-      if (envSubTab.value === 'sysprop') await loadSysProps()
-      else if (envSubTab.value === 'sysenv') await loadSysEnv()
-      else await loadVmOptions()
-    } else if (key === 'loggers' && loggers.value.length === 0) await loadLoggers()
-    else if (key === 'classloader' && classLoaders.value.length === 0) await loadClassLoaders()
+    await loadActiveTabData()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载失败')
+  }
+}
+
+async function onDashboardNavigate(tab: string) {
+  activeTab.value = tab
+  try {
+    await loadActiveTabData()
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   }
@@ -249,6 +285,7 @@ async function onTabChange(key: string | number) {
 
 async function onEnvSubTabChange(key: string | number) {
   envSubTab.value = String(key)
+  if (activeTab.value !== 'env') return
   try {
     if (key === 'sysprop') await loadSysProps()
     else if (key === 'sysenv') await loadSysEnv()
@@ -275,12 +312,15 @@ function kvRows(map: Record<string, string>) {
 watch(instanceId, () => {
   loggers.value = []
   classLoaders.value = []
+  classes.value = []
   methods.value = []
+  jvmInfo.value = null
+  sysProps.value = {}
+  sysEnv.value = {}
+  vmOptions.value = []
   activeTab.value = 'dashboard'
-  refreshAll()
+  envSubTab.value = 'sysprop'
 })
-
-onMounted(refreshAll)
 
 const classColumns = [
   { title: '类名', dataIndex: 'name', key: 'name' },
@@ -329,15 +369,20 @@ const methodColumns = [
           返回
         </a-button>
       </router-link>
-      <a-button :loading="loading" @click="refreshAll">
+      <a-button :loading="loading" @click="refreshCurrentTab">
         <template #icon><ReloadOutlined /></template>
         刷新
       </a-button>
     </a-space>
 
-    <a-tabs v-model:active-key="activeTab" @change="onTabChange">
+    <a-tabs v-model:active-key="activeTab" destroy-inactive-tab-pane @change="onTabChange">
       <a-tab-pane key="dashboard" tab="Dashboard">
-        <DashboardPanel :instance-id="instanceId" :active="activeTab === 'dashboard'" />
+        <DashboardPanel
+          ref="dashboardPanelRef"
+          :instance-id="instanceId"
+          :active="activeTab === 'dashboard'"
+          @navigate="onDashboardNavigate"
+        />
       </a-tab-pane>
 
       <a-tab-pane key="threads" tab="线程 / 死锁">

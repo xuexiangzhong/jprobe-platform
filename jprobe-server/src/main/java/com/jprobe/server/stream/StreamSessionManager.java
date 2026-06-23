@@ -2,6 +2,7 @@ package com.jprobe.server.stream;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jprobe.server.ws.WebSocketSendCoordinator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,11 +21,13 @@ public class StreamSessionManager {
     private static final Logger log = LoggerFactory.getLogger(StreamSessionManager.class);
 
     private final ObjectMapper objectMapper;
+    private final WebSocketSendCoordinator sendCoordinator;
     private final Map<String, WebSocketSession> consoleSessions = new ConcurrentHashMap<>();
     private final Map<String, String> watchToConsole = new ConcurrentHashMap<>();
 
-    public StreamSessionManager(ObjectMapper objectMapper) {
+    public StreamSessionManager(ObjectMapper objectMapper, WebSocketSendCoordinator sendCoordinator) {
         this.objectMapper = objectMapper;
+        this.sendCoordinator = sendCoordinator;
     }
 
     public void registerConsole(String consoleSessionId, WebSocketSession session) {
@@ -32,7 +35,10 @@ public class StreamSessionManager {
     }
 
     public void unregisterConsole(String consoleSessionId) {
-        consoleSessions.remove(consoleSessionId);
+        WebSocketSession session = consoleSessions.remove(consoleSessionId);
+        if (session != null) {
+            sendCoordinator.removeSession(session);
+        }
         watchToConsole.entrySet().removeIf(entry -> entry.getValue().equals(consoleSessionId));
     }
 
@@ -55,7 +61,7 @@ public class StreamSessionManager {
                     "watchSessionId", watchSessionId,
                     "event", event
             ));
-            session.sendMessage(new TextMessage(json));
+            sendCoordinator.sendMessage(session, new TextMessage(json));
         } catch (Exception e) {
             log.warn("Failed to push watch event: {}", e.getMessage());
         }
@@ -67,7 +73,7 @@ public class StreamSessionManager {
             return;
         }
         try {
-            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(payload)));
+            sendCoordinator.sendMessage(session, new TextMessage(objectMapper.writeValueAsString(payload)));
         } catch (Exception e) {
             log.warn("Failed to send console message: {}", e.getMessage());
         }

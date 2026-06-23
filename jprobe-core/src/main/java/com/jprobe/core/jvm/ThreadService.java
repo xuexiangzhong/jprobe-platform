@@ -81,31 +81,45 @@ public class ThreadService {
     }
 
     public List<Map<String, Object>> topThreads(int limit) {
+        return topThreads(limit, 8, true);
+    }
+
+    /**
+     * Dashboard 轻量 Top 线程：仅对 Top N 取浅栈（depth=1），避免全量线程栈采集。
+     */
+    public List<Map<String, Object>> topThreadsLight(int limit) {
+        return topThreads(limit, 1, false);
+    }
+
+    private List<Map<String, Object>> topThreads(int limit, int stackDepth, boolean includeStack) {
         ensureThreadCpuTimeEnabled();
         int topN = Math.min(Math.max(limit, 1), 100);
         long[] ids = threadMxBean.getAllThreadIds();
-        List<Map<String, Object>> ranked = new ArrayList<>();
+        List<long[]> ranked = new ArrayList<>();
 
         for (long id : ids) {
             long cpuTime = threadMxBean.getThreadCpuTime(id);
-            if (cpuTime < 0) {
-                continue;
+            if (cpuTime >= 0) {
+                ranked.add(new long[]{id, cpuTime});
             }
-            ThreadInfo info = threadMxBean.getThreadInfo(id, 8);
+        }
+
+        ranked.sort(Comparator.comparingLong((long[] pair) -> pair[1]).reversed());
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        int count = Math.min(topN, ranked.size());
+        for (int i = 0; i < count; i++) {
+            long id = ranked.get(i)[0];
+            long cpuTime = ranked.get(i)[1];
+            ThreadInfo info = threadMxBean.getThreadInfo(id, stackDepth);
             if (info == null) {
                 continue;
             }
-            Map<String, Object> row = toThreadMap(info, true);
+            Map<String, Object> row = toThreadMap(info, includeStack);
             row.put("cpuTimeNs", cpuTime);
-            ranked.add(row);
+            result.add(row);
         }
-
-        ranked.sort(Comparator.comparingLong(
-                (Map<String, Object> m) -> (Long) m.get("cpuTimeNs")).reversed());
-        if (ranked.size() > topN) {
-            return new ArrayList<>(ranked.subList(0, topN));
-        }
-        return ranked;
+        return result;
     }
 
     private long[] mergeDeadlockedIds() {

@@ -2,11 +2,18 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ReloadOutlined } from '@ant-design/icons-vue'
 import { message } from 'ant-design-vue'
-import { fetchAgents, type AgentInfo, type InstanceInfo } from '@/api'
+import {
+  fetchAgentSummaries,
+  fetchAgentInstances,
+  type AgentSummary,
+  type InstanceInfo,
+} from '@/api'
 
-const agents = ref<AgentInfo[]>([])
+const agents = ref<AgentSummary[]>([])
 const loading = ref(false)
 const expandedRowKeys = ref<string[]>([])
+const instancesByAgent = ref<Record<string, InstanceInfo[]>>({})
+const instancesLoading = ref<Record<string, boolean>>({})
 let timer: ReturnType<typeof setInterval> | undefined
 
 const totalInstances = computed(() =>
@@ -43,12 +50,10 @@ function statusLabel(status: string) {
   }
 }
 
-async function load() {
+async function loadSummaries() {
   loading.value = true
   try {
-    const data = await fetchAgents()
-    agents.value = data
-    expandedRowKeys.value = data.map((agent) => agent.agentId)
+    agents.value = await fetchAgentSummaries()
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
@@ -56,9 +61,36 @@ async function load() {
   }
 }
 
+async function loadAgentInstances(agentId: string) {
+  instancesLoading.value = { ...instancesLoading.value, [agentId]: true }
+  try {
+    const instances = await fetchAgentInstances(agentId)
+    instancesByAgent.value = { ...instancesByAgent.value, [agentId]: instances }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载实例失败')
+  } finally {
+    instancesLoading.value = { ...instancesLoading.value, [agentId]: false }
+  }
+}
+
+function onExpandedRowsChange(keys: string[]) {
+  expandedRowKeys.value = keys
+}
+
+async function onExpand(expanded: boolean, agent: AgentSummary) {
+  if (!expanded || agent.agentId in instancesByAgent.value) {
+    return
+  }
+  await loadAgentInstances(agent.agentId)
+}
+
+async function refreshAgentInstances(agentId: string) {
+  await loadAgentInstances(agentId)
+}
+
 onMounted(() => {
-  load()
-  timer = setInterval(load, 10_000)
+  loadSummaries()
+  timer = setInterval(loadSummaries, 10_000)
 })
 
 onUnmounted(() => {
@@ -95,7 +127,7 @@ const instanceColumns = [
         <a-typography-text type="secondary">
           {{ agents.length }} 个 Agent，{{ totalInstances }} 个 JVM 实例
         </a-typography-text>
-        <a-button :loading="loading" @click="load">
+        <a-button :loading="loading" @click="loadSummaries">
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
@@ -104,7 +136,7 @@ const instanceColumns = [
 
     <a-space direction="vertical" style="width: 100%" :size="16">
       <a-typography-text type="secondary">
-        按 Host Agent 分组展示；展开后可查看该 Agent 监控到的 JVM 进程，已接入实例可进行诊断
+        按 Host Agent 分组展示；点击行展开查看 JVM 进程，已接入实例可进行诊断
       </a-typography-text>
 
       <a-typography-text v-if="agents.length === 0 && !loading" type="secondary">
@@ -118,7 +150,8 @@ const instanceColumns = [
         :columns="agentColumns"
         :pagination="false"
         :expanded-row-keys="expandedRowKeys"
-        @update:expanded-row-keys="(keys: string[]) => (expandedRowKeys = keys)"
+        @update:expanded-row-keys="onExpandedRowsChange"
+        @expand="onExpand"
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'hostname'">
@@ -144,60 +177,84 @@ const instanceColumns = [
         </template>
 
         <template #expandedRowRender="{ record: agent }">
-          <a-table
-            v-if="agent.instances.length > 0"
-            row-key="instanceId"
-            size="small"
-            :columns="instanceColumns"
-            :data-source="agent.instances"
-            :pagination="false"
-          >
-            <template #bodyCell="{ column, record: instance }">
-              <template v-if="column.key === 'appName'">
-                {{ (instance as InstanceInfo).appName || '-' }}
-              </template>
-              <template v-else-if="column.key === 'jpsName'">
-                <a-typography-text
-                  :ellipsis="{ tooltip: (instance as InstanceInfo).jpsName || '-' }"
-                  style="max-width: 360px"
-                >
-                  {{ (instance as InstanceInfo).jpsName || '-' }}
-                </a-typography-text>
-              </template>
-              <template v-else-if="column.key === 'status'">
-                <a-space direction="vertical" :size="0">
-                  <a-tooltip v-if="(instance as InstanceInfo).statusMessage" :title="(instance as InstanceInfo).statusMessage">
-                    <a-tag :color="statusColor((instance as InstanceInfo).status)">
+          <a-space direction="vertical" style="width: 100%" :size="8">
+            <a-space>
+              <a-button
+                size="small"
+                :loading="instancesLoading[agent.agentId]"
+                @click="refreshAgentInstances(agent.agentId)"
+              >
+                <template #icon><ReloadOutlined /></template>
+                刷新实例
+              </a-button>
+              <a-typography-text v-if="instancesLoading[agent.agentId]" type="secondary">
+                加载中...
+              </a-typography-text>
+            </a-space>
+
+            <a-table
+              v-if="(instancesByAgent[agent.agentId] ?? []).length > 0"
+              row-key="instanceId"
+              size="small"
+              :loading="instancesLoading[agent.agentId]"
+              :columns="instanceColumns"
+              :data-source="instancesByAgent[agent.agentId] ?? []"
+              :pagination="false"
+            >
+              <template #bodyCell="{ column, record: instance }">
+                <template v-if="column.key === 'appName'">
+                  {{ (instance as InstanceInfo).appName || '-' }}
+                </template>
+                <template v-else-if="column.key === 'jpsName'">
+                  <a-typography-text
+                    :ellipsis="{ tooltip: (instance as InstanceInfo).jpsName || '-' }"
+                    style="max-width: 360px"
+                  >
+                    {{ (instance as InstanceInfo).jpsName || '-' }}
+                  </a-typography-text>
+                </template>
+                <template v-else-if="column.key === 'status'">
+                  <a-space direction="vertical" :size="0">
+                    <a-tooltip
+                      v-if="(instance as InstanceInfo).statusMessage"
+                      :title="(instance as InstanceInfo).statusMessage"
+                    >
+                      <a-tag :color="statusColor((instance as InstanceInfo).status)">
+                        {{ statusLabel((instance as InstanceInfo).status) }}
+                      </a-tag>
+                    </a-tooltip>
+                    <a-tag v-else :color="statusColor((instance as InstanceInfo).status)">
                       {{ statusLabel((instance as InstanceInfo).status) }}
                     </a-tag>
-                  </a-tooltip>
-                  <a-tag v-else :color="statusColor((instance as InstanceInfo).status)">
-                    {{ statusLabel((instance as InstanceInfo).status) }}
-                  </a-tag>
-                  <a-typography-text
-                    v-if="(instance as InstanceInfo).statusMessage"
-                    type="secondary"
-                    :ellipsis="{ tooltip: (instance as InstanceInfo).statusMessage }"
-                    style="max-width: 280px; font-size: 12px"
+                    <a-typography-text
+                      v-if="(instance as InstanceInfo).statusMessage"
+                      type="secondary"
+                      :ellipsis="{ tooltip: (instance as InstanceInfo).statusMessage }"
+                      style="max-width: 280px; font-size: 12px"
+                    >
+                      {{ (instance as InstanceInfo).statusMessage }}
+                    </a-typography-text>
+                  </a-space>
+                </template>
+                <template v-else-if="column.key === 'action'">
+                  <router-link
+                    v-if="(instance as InstanceInfo).status === 'attached'"
+                    :to="`/instances/${(instance as InstanceInfo).instanceId}`"
                   >
-                    {{ (instance as InstanceInfo).statusMessage }}
-                  </a-typography-text>
-                </a-space>
+                    诊断
+                  </router-link>
+                  <a-typography-text v-else type="secondary">不可诊断</a-typography-text>
+                </template>
               </template>
-              <template v-else-if="column.key === 'action'">
-                <router-link
-                  v-if="(instance as InstanceInfo).status === 'attached'"
-                  :to="`/instances/${(instance as InstanceInfo).instanceId}`"
-                >
-                  诊断
-                </router-link>
-                <a-typography-text v-else type="secondary">不可诊断</a-typography-text>
-              </template>
-            </template>
-          </a-table>
-          <a-typography-text v-else type="secondary">
-            暂无 JVM 实例
-          </a-typography-text>
+            </a-table>
+
+            <a-typography-text
+              v-else-if="!instancesLoading[agent.agentId] && agent.agentId in instancesByAgent"
+              type="secondary"
+            >
+              暂无 JVM 实例
+            </a-typography-text>
+          </a-space>
         </template>
       </a-table>
     </a-space>
