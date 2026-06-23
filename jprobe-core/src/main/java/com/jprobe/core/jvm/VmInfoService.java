@@ -1,5 +1,7 @@
 package com.jprobe.core.jvm;
 
+import com.jprobe.core.util.Compat;
+
 import java.lang.management.ClassLoadingMXBean;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -10,6 +12,7 @@ import java.lang.management.RuntimeMXBean;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * JVM 信息服务。
@@ -27,7 +30,7 @@ public class VmInfoService {
         info.put("jvmVersion", runtime.getVmVersion());
         info.put("jvmVendor", runtime.getVmVendor());
         info.put("specVersion", runtime.getSpecVersion());
-        info.put("pid", ProcessHandle.current().pid());
+        info.put("pid", Compat.getPid());
         info.put("startTime", runtime.getStartTime());
         info.put("uptimeMs", runtime.getUptime());
         info.put("inputArguments", runtime.getInputArguments());
@@ -41,6 +44,8 @@ public class VmInfoService {
         info.put("osVersion", os.getVersion());
         info.put("availableProcessors", os.getAvailableProcessors());
         info.put("systemLoadAverage", os.getSystemLoadAverage());
+        info.put("processCpuLoad", CpuMetricsService.getProcessCpuLoad());
+        info.put("systemCpuLoad", CpuMetricsService.getSystemCpuLoad());
         info.put("gc", collectGcInfo());
         return info;
     }
@@ -57,7 +62,7 @@ public class VmInfoService {
     private List<Map<String, Object>> collectGcInfo() {
         return ManagementFactory.getGarbageCollectorMXBeans().stream()
                 .map(this::toGcMap)
-                .toList();
+                .collect(Collectors.toList());
     }
 
     private Map<String, Object> toGcMap(GarbageCollectorMXBean gc) {

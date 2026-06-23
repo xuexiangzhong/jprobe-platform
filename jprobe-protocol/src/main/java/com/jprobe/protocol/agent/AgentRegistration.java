@@ -92,6 +92,8 @@ public class AgentRegistration {
         private String probeVersion;
         private String status;
         private String appName;
+        private String jpsName;
+        private String statusMessage;
 
         public String getInstanceId() {
             return instanceId;
@@ -155,6 +157,22 @@ public class AgentRegistration {
 
         public void setAppName(String appName) {
             this.appName = appName;
+        }
+
+        public String getJpsName() {
+            return jpsName;
+        }
+
+        public void setJpsName(String jpsName) {
+            this.jpsName = jpsName;
+        }
+
+        public String getStatusMessage() {
+            return statusMessage;
+        }
+
+        public void setStatusMessage(String statusMessage) {
+            this.statusMessage = statusMessage;
         }
     }
 }

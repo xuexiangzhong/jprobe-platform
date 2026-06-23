@@ -1,6 +1,7 @@
 package com.jprobe.agent.ipc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jprobe.core.util.Compat;
 import com.jprobe.protocol.codec.EnvelopeCodec;
 import com.jprobe.protocol.message.Envelope;
 import org.slf4j.Logger;
@@ -13,7 +14,6 @@ import java.io.OutputStreamWriter;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Host Agent 侧 IPC 客户端，转发 Capability 请求到目标 Probe。
@@ -31,7 +31,8 @@ public class LocalChannelClient {
     }
 
     public Envelope invoke(Envelope request, long timeoutMs) throws Exception {
-        try (Socket socket = new Socket()) {
+        Socket socket = new Socket();
+        try {
             socket.connect(new InetSocketAddress("127.0.0.1", port), (int) Math.min(timeoutMs, 10_000));
             socket.setSoTimeout((int) timeoutMs);
 
@@ -44,13 +45,18 @@ public class LocalChannelClient {
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             String line = reader.readLine();
-            if (line == null || line.isBlank()) {
+            if (line == null || Compat.isBlank(line)) {
                 throw new IllegalStateException("Empty IPC response from port " + port);
             }
             return codec.decode(line);
         } catch (Exception e) {
             log.warn("IPC invoke failed on port {}: {}", port, e.getMessage());
             throw e;
+        } finally {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
         }
     }
 }

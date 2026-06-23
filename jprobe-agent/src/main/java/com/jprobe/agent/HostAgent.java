@@ -7,14 +7,19 @@ import com.jprobe.agent.registry.InstanceTracker;
 import com.jprobe.agent.registry.JvmProcessInfo;
 import com.jprobe.agent.registry.LocalJvmDiscovery;
 import com.jprobe.agent.transport.HostAgentWsClient;
+import com.jprobe.agent.util.JvmVersionSupport;
+import com.jprobe.core.util.Compat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 宿主机 Agent：发现本机 JVM、Attach Probe、向 Server 注册全部实例。
@@ -23,27 +28,41 @@ public class HostAgent {
 
     private static final Logger log = LoggerFactory.getLogger(HostAgent.class);
     private static final long SCAN_INTERVAL_SECONDS = 10;
+    private static final long ATTACH_DELAY_MS = resolveAttachDelayMs();
+
+    private static long resolveAttachDelayMs() {
+        long seconds = 30L;
+        String property = System.getProperty("jprobe.attach.delay.seconds");
+        if (Compat.isNotBlank(property)) {
+            seconds = Long.parseLong(property.trim());
+        }
+        return seconds * 1000L;
+    }
 
     private final AgentStartupOptions options;
     private final LocalJvmDiscovery discovery = new LocalJvmDiscovery();
     private final InstanceTracker instanceTracker = new InstanceTracker();
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
-    private final ScheduledExecutorService scanner = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "jprobe-jvm-scanner");
-        t.setDaemon(true);
-        return t;
+    private final ScheduledExecutorService scanner = Executors.newSingleThreadScheduledExecutor(new java.util.concurrent.ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "jprobe-jvm-scanner");
+            t.setDaemon(true);
+            return t;
+        }
     });
 
     private ProbeAttacher probeAttacher;
     private HostAgentWsClient wsClient;
-    private final long hostPid = ProcessHandle.current().pid();
+    private final long hostPid = Compat.getPid();
+    private final AtomicBoolean stopped = new AtomicBoolean(false);
 
     public HostAgent(AgentStartupOptions options) {
         this.options = options;
     }
 
     public void start() {
-        Path probeJar = resolveProbeJar();
+        Path probeJar = ProbeJarResolver.resolve(options, HostAgent.class);
         probeAttacher = new ProbeAttacher(probeJar);
 
         wsClient = new HostAgentWsClient(
@@ -51,15 +70,24 @@ public class HostAgent {
                 options.getAgentId(),
                 instanceTracker,
                 objectMapper,
-                this::scanAndAttach
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        scanAndAttach();
+                    }
+                }
         );
 
         scanAndAttach();
         wsClient.start();
 
-        scanner.scheduleAtFixedRate(this::scanAndSync, SCAN_INTERVAL_SECONDS,
-                SCAN_INTERVAL_SECONDS, TimeUnit.SECONDS);
-        log.info("Host Agent started, probeJar={}", probeJar);
+        scanner.scheduleAtFixedRate(new Runnable() {
+            @Override
+            public void run() {
+                scanAndSync();
+            }
+        }, SCAN_INTERVAL_SECONDS, SCAN_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        log.info("Host Agent started, attach probeJar={}", probeJar);
     }
 
     private void scanAndSync() {
@@ -68,57 +96,129 @@ public class HostAgent {
     }
 
     private void scanAndAttach() {
+        if (stopped.get()) {
+            return;
+        }
         List<JvmProcessInfo> processes = discovery.listProcesses();
         log.debug("Discovered {} JVM processes", processes.size());
 
+        Set<String> activePids = new HashSet<String>();
         for (JvmProcessInfo process : processes) {
             if (process.pidAsLong() == hostPid) {
                 continue;
             }
+            activePids.add(process.pid());
+            instanceTracker.recordFirstSeen(process.pid());
             String instanceId = instanceTracker.getOrCreateInstanceId(process);
 
             InstanceTracker.ManagedInstance existing = instanceTracker.get(instanceId);
             if (existing != null && existing.isAttached()) {
-                instanceTracker.upsert(process, instanceId, existing.status(), existing.ipcPort());
-                wsClient.registerIpcClient(instanceId, existing.ipcPort());
+                instanceTracker.upsert(process, instanceId, existing.getStatus(), existing.getIpcPort(), null);
+                wsClient.registerIpcClient(instanceId, existing.getIpcPort());
                 continue;
             }
 
             String status = "discovered";
             Integer ipcPort = null;
+            String statusMessage = null;
 
             if (options.isAutoAttach()) {
-                try {
-                    ipcPort = probeAttacher.attach(process.pid(), instanceId);
-                    wsClient.registerIpcClient(instanceId, ipcPort);
-                    status = "attached";
-                    log.info("Attached instance pid={}, app={}, instanceId={}", process.pid(),
-                            process.appName(), instanceId);
-                } catch (Exception e) {
+                if (!JvmVersionSupport.isProbeCompatible(process.jvmVersion())) {
+                    status = "unsupported_jvm";
+                    statusMessage = JvmVersionSupport.unsupportedMessage(process.jvmVersion());
+                    log.warn("Skip attach pid {} ({}): {}", process.pid(), process.jpsName(), statusMessage);
+                } else if (isPermanentAttachFailure(existing)) {
                     status = "attach_failed";
-                    log.warn("Attach failed for pid {} ({}): {}", process.pid(), process.appName(), e.getMessage());
+                    statusMessage = existing.getStatusMessage();
+                } else if (!isReadyForAttach(process.pid())) {
+                    status = "discovered";
+                    statusMessage = "等待应用启动完成后再 Attach（默认 " + (ATTACH_DELAY_MS / 1000) + "s）";
+                } else {
+                    try {
+                        ipcPort = probeAttacher.attach(process.pid(), instanceId, process.jvmVersion());
+                        wsClient.registerIpcClient(instanceId, ipcPort);
+                        status = "attached";
+                        log.info("Attached instance pid={}, app={}, jps={}, instanceId={}",
+                                process.pid(), process.appName(), process.jpsName(), instanceId);
+                    } catch (Exception e) {
+                        status = "attach_failed";
+                        statusMessage = formatAttachError(e);
+                        log.warn("Attach failed for pid {} ({}): {}", process.pid(), process.jpsName(), statusMessage, e);
+                    }
                 }
             }
 
             InstanceTracker.ManagedInstance previous = instanceTracker.get(instanceId);
             if (previous != null && previous.isAttached() && ipcPort == null) {
-                ipcPort = previous.ipcPort();
-                status = previous.status();
+                ipcPort = previous.getIpcPort();
+                status = previous.getStatus();
+                statusMessage = previous.getStatusMessage();
             }
 
-            instanceTracker.upsert(process, instanceId, status, ipcPort);
+            instanceTracker.upsert(process, instanceId, status, ipcPort, statusMessage);
         }
-    }
 
-    private Path resolveProbeJar() {
-        try {
-            return Path.of(HostAgent.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-        } catch (Exception e) {
-            throw new IllegalStateException("Unable to locate probe jar", e);
+        for (String removedInstanceId : instanceTracker.removeExcept(activePids)) {
+            if (wsClient != null) {
+                wsClient.unregisterIpcClient(removedInstanceId);
+            }
+            log.info("Removed stale instance: {}", removedInstanceId);
         }
     }
 
     public void stop() {
-        scanner.shutdownNow();
+        if (!stopped.compareAndSet(false, true)) {
+            return;
+        }
+        log.info("Host Agent shutting down gracefully...");
+        if (wsClient != null) {
+            wsClient.stop();
+            wsClient = null;
+        }
+        scanner.shutdown();
+        try {
+            if (!scanner.awaitTermination(10, TimeUnit.SECONDS)) {
+                scanner.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            scanner.shutdownNow();
+        }
+        log.info("Host Agent stopped");
+    }
+
+    private boolean isReadyForAttach(String pid) {
+        return System.currentTimeMillis() - instanceTracker.getFirstSeenAt(pid) >= ATTACH_DELAY_MS;
+    }
+
+    private static boolean isPermanentAttachFailure(InstanceTracker.ManagedInstance existing) {
+        if (existing == null || !"attach_failed".equals(existing.getStatus())) {
+            return false;
+        }
+        String message = existing.getStatusMessage();
+        if (Compat.isBlank(message)) {
+            return false;
+        }
+        String lower = message.toLowerCase();
+        return lower.contains("agent-class")
+                || lower.contains("wrong jar")
+                || lower.contains("host agent")
+                || lower.contains("manifest");
+    }
+
+    private static String formatAttachError(Exception e) {
+        String message = e.getMessage();
+        Throwable cause = e.getCause();
+        if (Compat.isBlank(message) && cause != null) {
+            message = cause.getMessage();
+        }
+        if (Compat.isBlank(message)) {
+            message = e.getClass().getSimpleName();
+        }
+        if (cause != null && Compat.isNotBlank(cause.getMessage())
+                && !message.contains(cause.getMessage())) {
+            message = message + ": " + cause.getMessage();
+        }
+        return message;
     }
 }

@@ -11,6 +11,7 @@ import com.jprobe.protocol.message.MessageEndpoint;
 import com.jprobe.protocol.message.MessageType;
 import com.jprobe.protocol.message.RouteInfo;
 import com.jprobe.server.audit.AuditService;
+import com.jprobe.server.auth.CapabilityGuard;
 import com.jprobe.server.router.AgentRegistry;
 import com.jprobe.server.router.PendingRequestManager;
 import org.springframework.stereotype.Service;
@@ -29,21 +30,26 @@ public class CapabilityOrchestrator {
     private final AgentRegistry agentRegistry;
     private final PendingRequestManager pendingRequestManager;
     private final AuditService auditService;
+    private final CapabilityGuard capabilityGuard;
     private final EnvelopeCodec codec;
     private final ObjectMapper objectMapper;
 
     public CapabilityOrchestrator(AgentRegistry agentRegistry,
                                   PendingRequestManager pendingRequestManager,
                                   AuditService auditService,
+                                  CapabilityGuard capabilityGuard,
                                   ObjectMapper objectMapper) {
         this.agentRegistry = agentRegistry;
         this.pendingRequestManager = pendingRequestManager;
         this.auditService = auditService;
+        this.capabilityGuard = capabilityGuard;
         this.objectMapper = objectMapper;
         this.codec = new EnvelopeCodec(objectMapper);
     }
 
     public CapabilityResponse invoke(String instanceId, CapabilityRequest request, String operator) throws Exception {
+        capabilityGuard.checkAllowed(request.getCapabilityId());
+
         var connection = agentRegistry.findByInstanceId(instanceId)
                 .orElseThrow(() -> new InstanceNotFoundException("Instance not found: " + instanceId));
 

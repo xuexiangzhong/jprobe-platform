@@ -4,11 +4,13 @@
 
 | 目标 | 说明 |
 |------|------|
-| 功能完整 | 覆盖 Arthas 全部诊断能力（见 [capabilities.md](capabilities.md)） |
-| 平台化 | 所有操作通过 Web 控制台完成，支持多应用、多实例 |
-| 自研为主 | 平台层（协议、控制面、插件框架、UI）自研；底层复用成熟库 |
-| 生产可用 | RBAC、操作审计、限流、危险命令管控 |
-| 低侵入 | `-javaagent` 或动态 Attach，业务零改造 |
+| **故障排查优先** | 聚焦 **死锁 / 内存异常 / CPU 异常** 三大生产场景（见 [troubleshooting-focus.md](troubleshooting-focus.md)） |
+| 平台化 | 所有操作通过 Web 控制台完成，支持多实例 |
+| 轻量部署 | **无 Redis、无 PostgreSQL**；实例路由内存化，审计 H2 |
+| 低侵入 | Host Agent 自动 Attach 或 `-javaagent`，业务零改造 |
+| 可审计 | 每次 Capability 调用写入 H2 审计表 |
+
+> 完整 Arthas 能力对标为长期目标；实现顺序以排查场景优先级为准，见 [roadmap.md](../roadmap.md)。
 
 ## 2. 与 Arthas 架构的差异
 
@@ -28,15 +30,16 @@ JProbe（采用）:
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │  L1  jprobe-console（Web SPA）                                       │
-│      实例管理 | JVM 面板 | 线程 | 追踪 | 反编译 | 火焰图 | 审计        │
+│      实例管理 | 诊断 Dashboard | 线程/死锁 | 内存/CPU | 审计            │
 └───────────────────────────────┬─────────────────────────────────────┘
-                                │ HTTPS + WSS
+                                │ HTTPS + WSS（流式 Dashboard 规划中）
 ┌───────────────────────────────▼─────────────────────────────────────┐
 │  L2  jprobe-server（控制面）                                          │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│  │ API      │ │ Session  │ │ Router   │ │ Audit    │ │ Storage  │ │
-│  │ Gateway  │ │ Manager  │ │ (Redis)  │ │ Log      │ │ (PG+OSS) │ │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘ └──────────┘ │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐              │
+│  │ REST API │ │ Agent    │ │ Capability│ │ Audit    │              │
+│  │ Gateway  │ │ Registry │ │ Orchestrator│ │ (H2)   │              │
+│  │          │ │ (内存)   │ │           │ │          │              │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────┘              │
 └───────────────────────────────┬─────────────────────────────────────┘
                                 │ WebSocket（控制连接 + 数据隧道）
 ┌───────────────────────────────▼─────────────────────────────────────┐
@@ -68,14 +71,14 @@ Console ◀──REST─── Server ◀──WSS────── Agent ◀�
 ```
 Console ──WSS 订阅──▶ Server ──WSS 转发──▶ Agent ──IPC──▶ Probe
 Console ◀──WSS 事件流──────────────────────────────────────── Probe
-         （Server 负责鉴权、落库、限流）
+        （Server 负责鉴权、审计；流式能力 Phase 2 起逐步接入）
 ```
 
-### 4.3 大文件（heapdump / .jfr）
+### 4.3 大文件（heapdump）
 
 ```
-Probe 写本地临时文件 ──分片上传 WSS──▶ Agent ──▶ Server ──▶ OSS
-Console ◀──下载链接── Server
+Probe 写 Agent 本机目录 ──▶ Server 提供下载 API ──▶ Console 下载
+（不依赖对象存储；路径可配置）
 ```
 
 ## 5. 技术选型原则
@@ -87,9 +90,9 @@ Console ◀──下载链接── Server
 | 字节码增强 | 封装层自研 | ByteBuddy |
 | 反编译 | 封装层自研 | CFR |
 | CPU 火焰图 | 集成层自研 | async-profiler |
-| JVM 观测 | 封装层自研 | JMX、JFR API |
-| 控制面 | ✅ jprobe-server | Spring Boot、Redis、PostgreSQL |
-| Web UI | ✅ jprobe-console | React、Monaco、speedscope、ECharts |
+| JVM 观测 | 封装层自研 | JMX、`com.sun.management`（CPU） |
+| 控制面 | ✅ jprobe-server | Spring Boot、H2 |
+| Web UI | ✅ jprobe-console | Vue 3、Ant Design Vue、ECharts（Dashboard 规划中） |
 
 ## 6. 安全模型
 
@@ -103,8 +106,5 @@ Console ◀──下载链接── Server
 
 本架构综合以下成熟实践，**不照搬其中任一项目的代码结构**：
 
-- **Bistoury**：UI + Proxy + Agent 分层、应用中心
-- **ARMS**：白屏化诊断、OTel 兼容思路、企业级鉴权审计
-- **Arthas Tunnel**：WebSocket 隧道、Redis 集群路由
-- **Glowroot Central**：Collector + Agent 分离、Web 结构化展示
-- **JFR / JMC**：低开销持续剖析
+- **Arthas**：能力语义参考，排查 playbook 对齐
+- **JMX / ThreadMXBean**：死锁检测、线程与内存指标

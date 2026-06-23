@@ -1,5 +1,7 @@
 package com.jprobe.agent;
 
+import com.jprobe.core.util.Compat;
+
 import java.util.UUID;
 
 /**
@@ -15,19 +17,21 @@ public final class AgentStartupOptions {
     private String appName = "unknown-app";
     private String instanceId;
     private String agentId;
+    private String probeJar;
     private boolean help;
     private boolean autoAttach = true;
+    private boolean replaceRunning;
 
     public boolean isHelp() {
         return help;
     }
 
     public boolean isConfigured() {
-        return serverUrl != null && !serverUrl.isBlank();
+        return Compat.isNotBlank(serverUrl) || (serverHost != null && serverPort > 0);
     }
 
     public String getServerUrl() {
-        if (serverUrl != null && !serverUrl.isBlank()) {
+        if (Compat.isNotBlank(serverUrl)) {
             return normalizeWsUrl(serverUrl);
         }
         if (serverHost != null && serverPort > 0) {
@@ -45,14 +49,22 @@ public final class AgentStartupOptions {
     }
 
     public String getAgentId() {
-        if (agentId != null && !agentId.isBlank()) {
+        if (Compat.isNotBlank(agentId)) {
             return agentId;
         }
         return "agent-" + getHostname();
     }
 
+    public boolean isReplaceRunning() {
+        return replaceRunning;
+    }
+
     public boolean isAutoAttach() {
         return autoAttach;
+    }
+
+    public String getProbeJar() {
+        return probeJar;
     }
 
     public static AgentStartupOptions parseCommandLine(String[] args) {
@@ -62,16 +74,28 @@ public final class AgentStartupOptions {
         }
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
-            switch (arg) {
-                case "--help", "-?" -> options.help = true;
-                case "--host", "-h" -> options.serverHost = nextValue(args, ++i, arg);
-                case "--port", "-p" -> options.serverPort = Integer.parseInt(nextValue(args, ++i, arg));
-                case "--server", "-s" -> applyServerAddress(options, nextValue(args, ++i, arg));
-                case "--app-name", "-a" -> options.appName = nextValue(args, ++i, arg);
-                case "--instance-id" -> options.instanceId = nextValue(args, ++i, arg);
-                case "--agent-id" -> options.agentId = nextValue(args, ++i, arg);
-                case "--no-auto-attach" -> options.autoAttach = false;
-                default -> throw new IllegalArgumentException("Unknown argument: " + arg);
+            if ("--help".equals(arg) || "-?".equals(arg)) {
+                options.help = true;
+            } else if ("--host".equals(arg) || "-h".equals(arg)) {
+                options.serverHost = nextValue(args, ++i, arg);
+            } else if ("--port".equals(arg) || "-p".equals(arg)) {
+                options.serverPort = Integer.parseInt(nextValue(args, ++i, arg));
+            } else if ("--server".equals(arg) || "-s".equals(arg)) {
+                applyServerAddress(options, nextValue(args, ++i, arg));
+            } else if ("--app-name".equals(arg) || "-a".equals(arg)) {
+                options.appName = nextValue(args, ++i, arg);
+            } else if ("--instance-id".equals(arg)) {
+                options.instanceId = nextValue(args, ++i, arg);
+            } else if ("--agent-id".equals(arg)) {
+                options.agentId = nextValue(args, ++i, arg);
+            } else if ("--probe-jar".equals(arg)) {
+                options.probeJar = nextValue(args, ++i, arg);
+            } else if ("--no-auto-attach".equals(arg)) {
+                options.autoAttach = false;
+            } else if ("--replace".equals(arg)) {
+                options.replaceRunning = true;
+            } else {
+                throw new IllegalArgumentException("Unknown argument: " + arg);
             }
         }
         options.applyDefaults();
@@ -80,7 +104,7 @@ public final class AgentStartupOptions {
 
     public static AgentStartupOptions parseAgentArgs(String agentArgs) {
         AgentStartupOptions options = new AgentStartupOptions();
-        if (agentArgs == null || agentArgs.isBlank()) {
+        if (Compat.isBlank(agentArgs)) {
             return options;
         }
         for (String part : agentArgs.split(",")) {
@@ -90,14 +114,20 @@ public final class AgentStartupOptions {
             }
             String key = kv[0].trim();
             String value = kv[1].trim();
-            switch (key) {
-                case "server" -> applyServerAddress(options, value);
-                case "host" -> options.serverHost = value;
-                case "port" -> options.serverPort = Integer.parseInt(value);
-                case "app", "appName", "app-name" -> options.appName = value;
-                case "instanceId", "instance-id" -> options.instanceId = value;
-                case "agentId", "agent-id" -> options.agentId = value;
-                default -> { /* ignore unknown */ }
+            if ("server".equals(key)) {
+                applyServerAddress(options, value);
+            } else if ("host".equals(key)) {
+                options.serverHost = value;
+            } else if ("port".equals(key)) {
+                options.serverPort = Integer.parseInt(value);
+            } else if ("app".equals(key) || "appName".equals(key) || "app-name".equals(key)) {
+                options.appName = value;
+            } else if ("instanceId".equals(key) || "instance-id".equals(key)) {
+                options.instanceId = value;
+            } else if ("agentId".equals(key) || "agent-id".equals(key)) {
+                options.agentId = value;
+            } else if ("probeJar".equals(key) || "probe-jar".equals(key)) {
+                options.probeJar = value;
             }
         }
         options.applyDefaults();
@@ -107,28 +137,32 @@ public final class AgentStartupOptions {
     public static AgentStartupOptions fromSystemProperties() {
         AgentStartupOptions options = new AgentStartupOptions();
         String url = System.getProperty("jprobe.server.url");
-        if (url != null && !url.isBlank()) {
+        if (Compat.isNotBlank(url)) {
             options.serverUrl = url;
         }
         String host = System.getProperty("jprobe.server.host");
-        if (host != null && !host.isBlank()) {
+        if (Compat.isNotBlank(host)) {
             options.serverHost = host;
         }
         String port = System.getProperty("jprobe.server.port");
-        if (port != null && !port.isBlank()) {
+        if (Compat.isNotBlank(port)) {
             options.serverPort = Integer.parseInt(port);
         }
         String appName = System.getProperty("jprobe.app.name");
-        if (appName != null && !appName.isBlank()) {
+        if (Compat.isNotBlank(appName)) {
             options.appName = appName;
         }
         String instanceId = System.getProperty("jprobe.instance.id");
-        if (instanceId != null && !instanceId.isBlank()) {
+        if (Compat.isNotBlank(instanceId)) {
             options.instanceId = instanceId;
         }
         String agentId = System.getProperty("jprobe.agent.id");
-        if (agentId != null && !agentId.isBlank()) {
+        if (Compat.isNotBlank(agentId)) {
             options.agentId = agentId;
+        }
+        String probeJar = System.getProperty("jprobe.probe.jar");
+        if (Compat.isNotBlank(probeJar)) {
+            options.probeJar = probeJar;
         }
         options.applyDefaults();
         return options;
@@ -158,6 +192,9 @@ public final class AgentStartupOptions {
         }
         if (other.agentId != null) {
             this.agentId = other.agentId;
+        }
+        if (other.probeJar != null) {
+            this.probeJar = other.probeJar;
         }
         if (other.help) {
             this.help = true;
@@ -221,32 +258,27 @@ public final class AgentStartupOptions {
     }
 
     public static void printUsage() {
-        System.out.println("""
-                JProbe Agent
-
-                Usage:
-                  java -jar jprobe-agent.jar --server <host:port> [options]
-
-                Host Agent 模式（默认）:
-                  扫描本机 Java 进程，自动 Attach 并注册到控制面，无需修改业务启动命令。
-
-                Options:
-                  -s, --server <host:port>   控制面地址，如 127.0.0.1:8080
-                  -h, --host <ip>            控制面 IP
-                  -p, --port <port>          控制面端口
-                  -a, --app-name <name>      应用名称（javaagent 模式使用）
-                      --instance-id <id>     实例 ID（默认自动生成）
-                      --agent-id <id>        Agent ID（默认 agent-<hostname>）
-                      --no-auto-attach       仅发现进程，不自动 Attach
-                      --help                   显示帮助
-
-                javaagent 模式:
-                  java -javaagent:jprobe-agent.jar=server=127.0.0.1:8080,app=demo-app -jar app.jar
-
-                系统属性（可选）:
-                  -Djprobe.server.host=127.0.0.1
-                  -Djprobe.server.port=8080
-                  -Djprobe.server.url=ws://127.0.0.1:8080/ws/agent
-                """);
+        System.out.println("JProbe Agent\n");
+        System.out.println("Usage:");
+        System.out.println("  java -jar jprobe-agent.jar --server <host:port> [options]\n");
+        System.out.println("Host Agent 模式（默认，Java 8+ 容器可直接运行，对标 arthas-boot）：");
+        System.out.println("  扫描本机 Java 进程，自动 Attach 并注册到控制面，无需修改业务启动命令。\n");
+        System.out.println("Options:");
+        System.out.println("  -s, --server <host:port>   控制面地址，如 127.0.0.1:9092");
+        System.out.println("  -h, --host <ip>            控制面 IP");
+        System.out.println("  -p, --port <port>          控制面端口");
+        System.out.println("  -a, --app-name <name>      应用名称（javaagent 模式使用）");
+        System.out.println("      --instance-id <id>     实例 ID（默认自动生成）");
+        System.out.println("      --agent-id <id>        Agent ID（默认 agent-<hostname>）");
+        System.out.println("      --probe-jar <path>     Attach 用的 probe jar（默认自动解析）");
+        System.out.println("      --no-auto-attach       仅发现进程，不自动 Attach");
+        System.out.println("      --replace              替换已在运行的 Host Agent（会先 kill 旧进程）");
+        System.out.println("      --help                   显示帮助\n");
+        System.out.println("javaagent 模式:");
+        System.out.println("  java -javaagent:jprobe-probe.jar=mode=ipc,... -jar app.jar\n");
+        System.out.println("系统属性（可选）:");
+        System.out.println("  -Djprobe.server.host=127.0.0.1");
+        System.out.println("  -Djprobe.server.port=9092");
+        System.out.println("  -Djprobe.server.url=ws://127.0.0.1:9092/ws/agent");
     }
 }

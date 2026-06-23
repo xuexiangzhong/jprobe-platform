@@ -80,21 +80,61 @@ public class AgentRegistry {
                 continue;
             }
             for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
-                Map<String, Object> view = new LinkedHashMap<>();
-                view.put("instanceId", instance.getInstanceId());
-                view.put("pid", instance.getPid());
-                view.put("mainClass", instance.getMainClass());
-                view.put("jvmVersion", instance.getJvmVersion());
-                view.put("startTime", instance.getStartTime());
-                view.put("probeVersion", instance.getProbeVersion());
-                view.put("status", instance.getStatus());
-                view.put("appName", instance.getAppName());
-                view.put("hostname", hostname);
-                view.put("agentId", agentId);
-                views.add(view);
+                views.add(toInstanceView(instance, hostname, agentId));
             }
         }
         return views;
+    }
+
+    public List<Map<String, Object>> listAgentViews() {
+        List<Map<String, Object>> views = new ArrayList<>();
+        for (AgentConnection connection : agents.values()) {
+            Map<String, Object> agentView = new LinkedHashMap<>();
+            agentView.put("agentId", connection.agentId());
+
+            AgentRegistration.HostInfo host = connection.registration().getHost();
+            if (host != null) {
+                agentView.put("hostname", host.getHostname());
+                agentView.put("ip", host.getIp());
+                agentView.put("os", host.getOs());
+                agentView.put("agentVersion", host.getAgentVersion());
+            }
+
+            List<Map<String, Object>> instanceViews = new ArrayList<>();
+            int attachedCount = 0;
+            String hostname = host != null ? host.getHostname() : "unknown";
+            if (connection.registration().getInstances() != null) {
+                for (AgentRegistration.InstanceInfo instance : connection.registration().getInstances()) {
+                    instanceViews.add(toInstanceView(instance, hostname, connection.agentId()));
+                    if ("attached".equals(instance.getStatus())) {
+                        attachedCount++;
+                    }
+                }
+            }
+            agentView.put("instances", instanceViews);
+            agentView.put("instanceCount", instanceViews.size());
+            agentView.put("attachedCount", attachedCount);
+            views.add(agentView);
+        }
+        return views;
+    }
+
+    private static Map<String, Object> toInstanceView(AgentRegistration.InstanceInfo instance,
+                                                      String hostname, String agentId) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("instanceId", instance.getInstanceId());
+        view.put("pid", instance.getPid());
+        view.put("mainClass", instance.getMainClass());
+        view.put("jvmVersion", instance.getJvmVersion());
+        view.put("startTime", instance.getStartTime());
+        view.put("probeVersion", instance.getProbeVersion());
+        view.put("status", instance.getStatus());
+        view.put("appName", instance.getAppName());
+        view.put("jpsName", instance.getJpsName());
+        view.put("statusMessage", instance.getStatusMessage());
+        view.put("hostname", hostname);
+        view.put("agentId", agentId);
+        return view;
     }
 
     public record AgentConnection(String agentId, WebSocketSession session, AgentRegistration registration) {

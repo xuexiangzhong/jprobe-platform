@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jprobe.protocol.capability.CapabilityRequest;
 import com.jprobe.protocol.capability.CapabilityResponse;
 import com.jprobe.protocol.capability.InvokeMode;
+import com.jprobe.server.auth.CapabilityGuard;
 import com.jprobe.server.orchestrator.CapabilityOrchestrator;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -51,6 +52,9 @@ public class CapabilityController {
 
             CapabilityResponse response = orchestrator.invoke(instanceId, request, "console");
             return ResponseEntity.ok(response);
+        } catch (CapabilityGuard.CapabilityDeniedException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("code", "CAPABILITY_DENIED", "message", e.getMessage()));
         } catch (CapabilityOrchestrator.InstanceNotFoundException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("code", "INSTANCE_NOT_FOUND", "message", e.getMessage()));

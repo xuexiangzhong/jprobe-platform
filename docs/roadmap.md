@@ -1,98 +1,144 @@
 # 实施路线图
 
-## Phase 1 — 平台骨架（目标 4~6 周）
+## 产品定位
 
-**目标**：Agent 注册、实例列表、只读诊断可用。
+JProbe 是面向 **生产故障排查** 的 Java 在线诊断平台，核心场景：
+
+| 场景 | 典型症状 | 排查目标 |
+|------|----------|----------|
+| **死锁 / 线程阻塞** | 接口超时、线程池打满、`BLOCKED`/`WAITING` 激增 | 定位死锁环、锁持有者、阻塞栈 |
+| **内存异常** | OOM、Full GC 频繁、堆持续增长 | 看堆/GC/对象分布，必要时拉 heap dump |
+| **CPU 异常** | 负载飙高、响应变慢 | 看进程 CPU、热点线程、采样火焰图 |
+
+> **架构约束**：不使用 Redis、PostgreSQL。实例路由与 Agent 会话存 **内存**；审计日志用 **H2**（可换文件库）。大文件（heap dump）落 **本地磁盘**，不做 OSS 依赖。
+
+---
+
+## 当前进度（截至 Phase 2 基础）
+
+### 已完成
+
+| 类别 | 能力 / 功能 |
+|------|-------------|
+| 平台 | Host Agent 自动发现 + Attach、WebSocket 注册/心跳、Capability RPC |
+| 存储 | `AgentRegistry` 内存、`AuditLog` H2、`GET /api/v1/audit/logs` |
+| Console | 实例列表、诊断页（JVM / 线程 / 内存池 / 环境 / Logger / 类搜索 / 反编译 / 审计） |
+| 只读诊断 | `jvm.info`、`thread.list`、`memory.info`、`class.*`、`decompile.class`、`env.*`、`logger.list` |
+
+### 与核心场景的关键差距
+
+详见 [troubleshooting-focus.md](architecture/troubleshooting-focus.md)。
+
+| 优先级 | 缺口 | 对应 Arthas |
+|--------|------|-------------|
+| **P0** | 死锁检测 + 锁信息 | `thread -b` |
+| **P0** | 实时 Dashboard（CPU/内存/GC/线程数） | `dashboard` |
+| **P0** | CPU 热点线程 | `thread -n` |
+| **P1** | 对象直方图 | `memory` / jmap histo |
+| **P1** | 进程 CPU 利用率 | dashboard 进程 CPU 行 |
+| **P1** | 单线程完整栈 | `thread id` |
+| **P2** | CPU 采样火焰图 | `profiler` |
+| **P2** | Heap Dump | `heapdump` |
+| **P3** | watch/trace（辅助定位慢调用） | `watch` / `trace` |
+
+---
+
+## Phase 1 — 平台骨架 ✅
+
+**目标**：Agent 注册、实例列表、基础只读诊断。
+
+| 任务 | 状态 |
+|------|------|
+| Envelope 与 Capability SPI | ✅ |
+| Host Agent + Probe IPC + Attach | ✅ |
+| Server WSS + 内存实例表 + H2 审计 | ✅ |
+| Console 实例列表 + 基础诊断页 | ✅ |
+
+**验收**：Web 选实例 → 查看 JVM / 线程 / 类搜索。✅ 已通过
+
+---
+
+## Phase 2 — 死锁 / 内存 / CPU 排查（当前阶段）
+
+**目标**：三大核心场景可在 Web 完成「发现 → 定位 → 取证」闭环。
+
+### 2A 死锁与线程（P0）
 
 | 任务 | 模块 | 产出 |
 |------|------|------|
-| 定义 Envelope 与核心消息模型 | jprobe-protocol | Java 模型 + JSON Schema |
-| Capability SPI 框架 | jprobe-core | CapabilityPlugin、Registry |
-| thread.list / jvm.info / class.search | jprobe-core + probe | 3 个插件 |
-| Host Agent WebSocket 客户端 | jprobe-agent | 注册、心跳、指令转发 |
-| Probe IPC 服务 | jprobe-agent | LocalChannel |
-| Server Agent WSS 端点 + Redis 路由 | jprobe-server | Agent 上线可见 |
-| 实例列表 REST API | jprobe-server | GET /api/v1/instances |
-| Console 实例列表页 | jprobe-console | 基础 SPA |
-| 操作审计 MVP | jprobe-server | 写入 PostgreSQL |
+| `thread.deadlock` | jprobe-core + probe | `ThreadMXBean.findDeadlockedThreads()`，输出死锁环与栈 |
+| 增强 `thread.list` | jprobe-core | 锁持有者、锁名称、`BLOCKED` 过滤 |
+| `thread.stack` | jprobe-core + probe | 指定 threadId 完整栈 |
+| `thread.top` | jprobe-core + probe | CPU 占用最高的 N 个线程（对标 `thread -n`） |
+| Console 线程页 | jprobe-console | 死锁告警卡片、阻塞线程高亮、一键查栈 |
 
-**验收**：Web 页面选择实例 → 查看线程列表和 JVM 信息。
+**验收**：模拟死锁 → Console 展示死锁环与涉及线程栈。
 
----
+### 2B 内存异常（P0~P1）
 
-## Phase 2 — 观测增强（目标 4~6 周）
+| 任务 | 模块 | 产出 |
+|------|------|------|
+| `dashboard.snapshot` | jprobe-core | 堆/GC/类加载快照（含各内存池） |
+| `dashboard.stream` | jprobe-core + server + console | 5s 采样推送堆/GC/线程数趋势 |
+| `memory.histo` | jprobe-core + probe | 对象实例数与占用 Top N |
+| Console 内存页 | jprobe-console | 内存池表格 + GC 次数/耗时 + histo 表 + 趋势图（ECharts） |
 
-| 任务 | 产出 |
-|------|------|
-| dashboard.stream | 实时 JVM 面板 |
-| decompile.class（CFR） | 反编译页面 |
-| env.* / memory.info / logger.list | 环境变量、内存、日志页面 |
-| classloader.tree / class.method | 类浏览器完善 |
-| Console WSS 订阅框架 | 流式数据展示基础 |
-| 应用中心适配接口 | ApplicationCenterAdapter |
+**验收**：内存泄漏 Demo → histo 显示某类实例数异常；Dashboard 可见堆曲线上升。
 
-**验收**：类搜索 → 反编译 → 查看 JVM 实时面板。
+### 2C CPU 异常（P0~P2）
 
----
+| 任务 | 模块 | 产出 |
+|------|------|------|
+| 扩展 `jvm.info` / dashboard | jprobe-core | `processCpuLoad`、`systemCpuLoad`（`com.sun.management`） |
+| `dashboard.stream` | 同上 | CPU 利用率时序 |
+| `profiler.start/stop` | jprobe-core/profiler | async-profiler CPU 采样，结果 JSON/折叠栈 |
+| Console CPU 页 | jprobe-console | CPU 仪表盘 + 热点线程表 + 火焰图（speedscope 或表格栈） |
 
-## Phase 3 — 动态追踪（目标 6~8 周）
-
-| 任务 | 产出 |
-|------|------|
-| ByteBuddy InstrumentationService | 增强基础设施 |
-| method.watch / trace / monitor | 追踪插件 + 实时日志流 UI |
-| stack.current | 调用栈 |
-| timetunnel.* | 时光隧道录制与回放 |
-| StreamSessionManager | 流式会话生命周期管理 |
-| L1 权限控制 | RBAC 按角色开放 |
-
-**验收**：Web 配置 watch 条件 → 实时查看方法入参/返回值 → 回放 tt 记录。
+**验收**：CPU 空转 Demo → Dashboard CPU 升高；profiler 输出热点方法。
 
 ---
 
-## Phase 4 — 高级诊断（目标 6~8 周）
+## Phase 3 — 深度取证与辅助追踪
 
-| 任务 | 产出 |
-|------|------|
-| profiler.*（async-profiler） | 火焰图页面（speedscope） |
-| memory.histo / dump.heap | 内存分析 + OSS 分片上传 |
-| hotswap.* | 热部署（L2 审批流） |
-| ognl.eval（沙箱） | 默认关闭，SRE 可申请 |
-| 全量审计 + 告警 | 危险操作通知 |
-| K8s DaemonSet 部署文档与 Helm Chart | 生产部署 |
+| 任务 | 说明 | 优先级 |
+|------|------|--------|
+| `dump.heap` | HotSpotDiagnosticMXBean，文件落 Agent 本机，Console 提供下载 | P2 |
+| `method.watch` / `trace` | ByteBuddy，辅助定位慢路径与异常参数 | P3 |
+| `stack.current` | 当前调用栈 | P3 |
+| Console WSS 订阅框架 | 统一流式会话（dashboard / watch） | P1（dashboard 前置） |
 
-**验收**：Arthas 能力总表（capabilities.md）全部 Capability 可在 Web 触发。
+**验收**：OOM 前拉 heap dump；watch 某方法可见入参/返回值流。
 
 ---
 
-## Phase 5 — 可选增强
+## Phase 4 — 扩展能力（按需）
 
 | 任务 | 说明 |
 |------|------|
-| 在线 Debug 断点快照 | 参考 Bistoury，不阻塞应用 |
-| JFR 持续剖析 | dashboard 增强，JDK 11+ |
-| CMDB 深度集成 | 替换内置应用中心 |
-| OTel 指标导出 | 与现有 APM 体系融合 |
+| `logger.setLevel` | 临时开 DEBUG，辅助排查 |
+| `timetunnel.*` | 方法调用录制回放 |
+| `hotswap.*` / `ognl.eval` | 高危，默认关闭 |
+| RBAC | 多用户场景再引入 |
+
+---
+
+## 明确不做 / 降级
+
+| 项 | 原因 |
+|----|------|
+| Redis 路由表 | 单 Server 或粘性 LB + 内存注册表足够；多 Server 可用 sticky session |
+| PostgreSQL | H2 文件库满足审计；元数据量小 |
+| ApplicationCenterAdapter / CMDB | 非排查核心；实例列表来自 Agent 上报即可 |
+| MinIO/OSS | heap dump 先落本机路径，需要时再扩展 |
+| 在线 Debug（Bistoury 式） | 复杂度高，非当前目标 |
 
 ---
 
 ## 里程碑
 
 ```
-M1 (Week 6)   ─ 实例管理 + 只读诊断
-M2 (Week 12)  ─ 类浏览 + 反编译 + JVM 面板
-M3 (Week 20)  ─ watch/trace/monitor + 时光隧道
-M4 (Week 28)  ─ 全量 Capability + 生产部署方案
+M1 ✅  实例管理 + 基础只读诊断
+M2 🔄  死锁检测 + Dashboard + CPU/内存趋势 + histo
+M3     heap dump + profiler 火焰图 + watch/trace
+M4     扩展能力 + RBAC（可选）
 ```
-
----
-
-## 技术债务与风险登记
-
-| 风险 | 缓解 | 负责阶段 |
-|------|------|----------|
-| 多 JDK 版本兼容 | CI 矩阵 8/11/17/21 | Phase 1 起 |
-| ByteBuddy 与 APM 冲突 | 双 Agent 集成测试 | Phase 3 |
-| Bistoury 式在线 Debug 复杂度高 | 放 Phase 5 | — |
-| async-profiler native 依赖 | 容器镜像内置 .so | Phase 4 |
-| ognl 安全风险 | 沙箱 + 默认禁用 | Phase 4 |

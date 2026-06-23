@@ -14,6 +14,8 @@ public final class CapabilityIds {
     // Thread
     public static final String THREAD_LIST = "thread.list";
     public static final String THREAD_STACK = "thread.stack";
+    public static final String THREAD_DEADLOCK = "thread.deadlock";
+    public static final String THREAD_TOP = "thread.top";
 
     // Environment
     public static final String ENV_SYSPROP = "env.sysprop";
@@ -44,6 +46,8 @@ public final class CapabilityIds {
     public static final String MEMORY_INFO = "memory.info";
     public static final String MEMORY_HISTO = "memory.histo";
     public static final String DUMP_HEAP = "dump.heap";
+    public static final String DUMP_HEAP_DOWNLOAD = "dump.heap.download";
+    public static final String DUMP_HEAP_CHUNK = "dump.heap.chunk";
 
     // Profiler
     public static final String PROFILER_START = "profiler.start";

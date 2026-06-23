@@ -1,5 +1,6 @@
 package com.jprobe.agent;
 
+import com.jprobe.agent.util.HostAgentLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,6 +17,8 @@ public final class HostAgentMain {
     }
 
     public static void main(String[] args) {
+        HostAgentLock lock = null;
+        HostAgent hostAgent = null;
         try {
             AgentStartupOptions cliOptions = AgentStartupOptions.parseCommandLine(args);
             if (cliOptions.isHelp()) {
@@ -26,16 +29,17 @@ public final class HostAgentMain {
             AgentStartupOptions options = AgentStartupOptions.fromSystemProperties()
                     .merge(cliOptions);
             if (!options.isConfigured()) {
-                System.err.println("Error: 请指定控制面地址，例如 --server 127.0.0.1:8080");
+                System.err.println("Error: 请指定控制面地址，例如 --server 127.0.0.1:9092");
                 AgentStartupOptions.printUsage();
                 System.exit(1);
                 return;
             }
 
-            HostAgent hostAgent = new HostAgent(options);
+            lock = HostAgentLock.acquire(options.isReplaceRunning());
+            hostAgent = new HostAgent(options);
             hostAgent.start();
             awaitShutdown(hostAgent);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             System.err.println("Error: " + e.getMessage());
             AgentStartupOptions.printUsage();
             System.exit(1);
@@ -45,17 +49,27 @@ public final class HostAgentMain {
         } catch (Exception e) {
             log.error("JProbe Host Agent failed to start", e);
             System.exit(1);
+        } finally {
+            if (hostAgent != null) {
+                hostAgent.stop();
+            }
+            if (lock != null) {
+                lock.close();
+            }
         }
     }
 
-    private static void awaitShutdown(HostAgent hostAgent) throws InterruptedException {
-        CountDownLatch latch = new CountDownLatch(1);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            hostAgent.stop();
-            log.info("JProbe Host Agent shutting down");
-            latch.countDown();
+    private static void awaitShutdown(final HostAgent hostAgent) throws InterruptedException {
+        final CountDownLatch latch = new CountDownLatch(1);
+        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+            @Override
+            public void run() {
+                hostAgent.stop();
+                latch.countDown();
+            }
         }, "jprobe-host-agent-shutdown"));
-        log.info("JProbe Host Agent is running, press Ctrl+C to stop");
+        log.info("JProbe Host Agent is running (pid={}), press Ctrl+C to stop",
+                com.jprobe.core.util.Compat.getPid());
         latch.await();
     }
 }

@@ -1,15 +1,18 @@
 server:
-  port: 8080
+  port: 9092
+  shutdown: graceful
 
 spring:
   application:
     name: jprobe-server
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   autoconfigure:
     exclude:
       - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
       - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
   datasource:
-    url: jdbc:h2:mem:jprobe;DB_CLOSE_DELAY=-1
+    url: jdbc:h2:file:${user.home}/.jprobe/audit;AUTO_SERVER=TRUE
     driver-class-name: org.h2.Driver
     username: sa
     password:
@@ -19,11 +22,15 @@ spring:
     show-sql: false
   h2:
     console:
-      enabled: true
-      path: /h2-console
+      enabled: false
 
 jprobe:
   server:
+    # 生产环境请设置非空 Token；为空则开发模式跳过 REST/WSS 鉴权
+    api-token: ""
+    allow-l1: true
+    # heap dump 已降为 L1；hotswap/ognl 等仍为 L2
+    allow-l2: false
     websocket:
       agent-path: /ws/agent
       heartbeat-interval-ms: 30000

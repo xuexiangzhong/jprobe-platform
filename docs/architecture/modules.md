@@ -193,35 +193,27 @@ com.jprobe.server
 ├── ws/                  # WebSocket 端点
 │   ├── ConsoleWsHandler.java    # Console 长连接
 │   └── AgentWsHandler.java      # Agent 长连接
-├── router/              # Agent 路由
-│   ├── AgentRegistry.java       # 内存 + Redis 双写
-│   └── SessionRouter.java       # 会话 → Agent 映射
+├── router/              # Agent 路由（内存）
+│   └── AgentRegistry.java       # 在线 Agent / 实例视图
 ├── orchestrator/        # 任务编排
-│   ├── CapabilityOrchestrator.java
-│   └── StreamSessionManager.java
-├── auth/                # 认证鉴权
-│   ├── RbacService.java
-│   └── CapabilityGuard.java     # 按 SecurityLevel 拦截
-├── audit/               # 操作审计
-│   └── AuditService.java
-├── storage/             # 持久化
-│   ├── InstanceRepository.java
-│   ├── AuditRepository.java
-│   └── FileStorageService.java  # OSS/MinIO
-└── appcenter/           # 应用中心适配（可插拔）
-    └── ApplicationCenterAdapter.java
+│   └── CapabilityOrchestrator.java
+├── audit/               # 操作审计（H2）
+│   ├── AuditService.java
+│   └── AuditLogRepository.java
+└── api/                 # REST（Console 调用）
 ```
 
-### 5.2 核心流程：Console 发起 watch
+### 5.2 核心流程：Console 发起诊断
 
 ```
-1. Console POST /api/capability/invoke  { instanceId, capabilityId, params }
-2. Server 鉴权 → 查 Redis 找 Agent 连接 → 生成 sessionId
-3. Server 经 Agent WSS 发送 Envelope(Request)
-4. Agent 转发给 Probe → Probe 启动 ByteBuddy 增强
-5. Probe 产生 Event 流 → Agent → Server → Console WSS 推送
-6. Server 异步写入审计日志
+1. Console POST /api/v1/instances/{id}/capabilities/{capId}/invoke
+2. Server 查 AgentRegistry 找 Agent WebSocket 连接
+3. Server 经 Agent WSS 发送 Envelope(Request) → Agent IPC → Probe 执行
+4. Probe 返回 Response → Server → Console REST 响应
+5. AuditService 写入 H2
 ```
+
+流式能力（`dashboard.stream`、`method.watch`）后续增加 Console WSS 订阅，见 [troubleshooting-focus.md](troubleshooting-focus.md)。
 
 ---
 
@@ -229,30 +221,24 @@ com.jprobe.server
 
 **职责**：Web 前端，结构化展示所有诊断能力。
 
-### 6.1 页面模块
+### 6.1 页面模块（以排查场景组织）
 
-| 路由 | 对应 Capability 域 |
-|------|---------------------|
-| `/apps` | 应用列表（应用中心） |
-| `/apps/:id/instances` | 实例列表 |
-| `/instances/:id/dashboard` | JVM 仪表盘 |
-| `/instances/:id/threads` | 线程分析 |
-| `/instances/:id/classes` | 类/方法浏览 |
-| `/instances/:id/decompile` | 反编译 |
-| `/instances/:id/trace` | watch/trace/monitor |
-| `/instances/:id/timetunnel` | 时光隧道 |
-| `/instances/:id/memory` | 内存/heapdump |
-| `/instances/:id/profiler` | 火焰图 |
-| `/instances/:id/hotswap` | 热部署（L2） |
-| `/audit` | 操作审计 |
+| 路由 | 场景 | 状态 |
+|------|------|------|
+| `/instances` | 实例列表 | ✅ |
+| `/instances/:id` | 诊断工作台（JVM / 线程 / 内存 / 环境 / 类 / 审计入口） | ✅ 部分 |
+| `/instances/:id` → Dashboard Tab | CPU / 内存 / GC 实时曲线 | ❌ 待 `dashboard.stream` |
+| `/instances/:id` → 线程 Tab | 死锁检测、热点线程 | ❌ 待 `thread.deadlock` / `thread.top` |
+| `/audit` | 操作审计 | ✅ |
+
+反编译、类搜索、Logger 等为 **辅助 Tab**，已合并进诊断工作台。
 
 ### 6.2 技术栈
 
-- React 18 + TypeScript + Vite
-- Ant Design / Arco Design
-- Monaco Editor（反编译、OGNL）
-- speedscope（火焰图）
-- ECharts（JVM 指标图表）
+- Vue 3 + TypeScript + Vite
+- Ant Design Vue
+- ECharts（Dashboard 趋势图，Phase 2）
+- speedscope（profiler 火焰图，Phase 2C）
 
 ---
 

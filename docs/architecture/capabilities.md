@@ -1,101 +1,120 @@
 # 能力域与 Arthas 映射
 
-本文定义 JProbe 全部 Capability 及其与 Arthas 命令的对应关系，作为自研插件开发的验收清单。
+本文定义 JProbe Capability 及与 Arthas 的对应关系。
+
+> **实现优先级**以 [troubleshooting-focus.md](troubleshooting-focus.md) 为准：死锁 → 内存 → CPU。  
+> 状态说明：✅ 已实现 | 🔄 部分 | ❌ 未实现
+
+---
+
+## 0. 核心排查能力（优先实现）
+
+| Capability ID | Arthas | 场景 | 状态 |
+|---------------|--------|------|------|
+| `thread.deadlock` | `thread -b` | 死锁 | ✅ |
+| `thread.stack` | `thread <id>` | 死锁 / 阻塞 | ✅ |
+| `thread.top` | `thread -n` | CPU | ✅ |
+| `thread.list` | `thread` | 死锁 | ✅ |
+| `stack.current` | `stack` | 辅助 | ✅ |
+| `dashboard.snapshot` | `dashboard` | 内存 / CPU | ✅ |
+| `dashboard.stream` | `dashboard` | 内存 / CPU | ✅（Console 仍轮询 snapshot） |
+| `memory.info` | `memory` | 内存 | ✅ |
+| `memory.histo` | jmap -histo | 内存 | ✅ |
+| `dump.heap` | `heapdump` | 内存 | ✅ L1 + 流式下载 API |
+| `class.dump` | `dump` | 辅助 | ✅ |
+| `method.monitor` | `monitor` | 辅助 | ✅ |
+| `jvm.info` | `jvm` | 通用 | ✅ |
+| `profiler.start/stop` | `profiler` | CPU | ✅ |
 
 ---
 
 ## 1. 能力总表
 
-| Capability ID | Arthas 命令 | 模式 | 安全级别 | 实现模块 | 底层技术 |
-|---------------|-------------|------|----------|----------|----------|
-| `dashboard.snapshot` | dashboard | sync | L0 | jprobe-core/jvm | JMX |
-| `dashboard.stream` | dashboard | stream | L0 | jprobe-core/jvm | JMX + 定时采样 |
-| `jvm.info` | jvm | sync | L0 | jprobe-core/jvm | JMX |
-| `thread.list` | thread | sync | L0 | jprobe-core/jvm | ThreadMXBean |
-| `thread.stack` | thread -n | sync | L0 | jprobe-core/jvm | ThreadMXBean |
-| `env.sysprop` | sysprop | sync | L0 | jprobe-core/jvm | System.getProperties |
-| `env.sysenv` | sysenv | sync | L0 | jprobe-core/jvm | System.getenv |
-| `env.vmoption` | vmoption | sync | L0 | jprobe-core/jvm | RuntimeMXBean |
-| `class.search` | sc | sync | L0 | jprobe-core/classkit | Instrumentation |
-| `class.method` | sm | sync | L0 | jprobe-core/classkit | Reflection + ASM |
-| `classloader.tree` | classloader | sync | L0 | jprobe-core/classkit | Instrumentation |
-| `class.dump` | dump | sync | L1 | jprobe-core/classkit | Instrumentation |
-| `decompile.class` | jad | sync | L0 | jprobe-core/decompile | CFR |
-| `method.watch` | watch | stream | L1 | jprobe-core/instrumentation | ByteBuddy |
-| `method.trace` | trace | stream | L1 | jprobe-core/instrumentation | ByteBuddy |
-| `method.monitor` | monitor | stream | L1 | jprobe-core/instrumentation | ByteBuddy |
-| `stack.current` | stack | sync/stream | L1 | jprobe-core/instrumentation | ByteBuddy |
-| `timetunnel.record` | tt | stream | L1 | jprobe-core/trace | 自研环形缓冲 |
-| `timetunnel.replay` | tt -p | sync | L1 | jprobe-core/trace | 自研 |
-| `timetunnel.search` | tt -s | sync | L1 | jprobe-core/trace | 自研 |
-| `memory.info` | memory | sync | L0 | jprobe-core/jvm | MemoryMXBean |
-| `memory.histo` | — | sync | L1 | jprobe-core/jvm | 自研 histo（参考 jmap） |
-| `dump.heap` | heapdump | sync | L2 | jprobe-core/dump | HotSpotDiagnosticMXBean |
-| `profiler.start` | profiler start | sync | L1 | jprobe-core/profiler | async-profiler |
-| `profiler.stop` | profiler stop | sync | L1 | jprobe-core/profiler | async-profiler |
-| `profiler.status` | profiler status | sync | L0 | jprobe-core/profiler | async-profiler |
-| `hotswap.compile` | mc | sync | L2 | jprobe-core/hotswap | 内存编译器 |
-| `hotswap.redefine` | redefine | sync | L2 | jprobe-core/hotswap | Instrumentation |
-| `hotswap.retransform` | retransform | sync | L2 | jprobe-core/hotswap | Instrumentation |
-| `static.get` | getstatic | sync | L1 | jprobe-core/jvm | Reflection |
-| `ognl.eval` | ognl | sync | L2 | jprobe-core/util | 沙箱表达式引擎 |
-| `logger.list` | logger | sync | L0 | jprobe-core/logger | Logback/Log4j2 API |
-| `logger.setLevel` | logger | sync | L1 | jprobe-core/logger | Logback/Log4j2 API |
-| `mbean.info` | mbean | sync | L0 | jprobe-core/jvm | JMX |
-| `vmtool.getInstances` | vmtool | sync | L2 | jprobe-core/jvm | Instrumentation + Heap |
+| Capability ID | Arthas 命令 | 模式 | 安全级别 | 状态 | 底层技术 |
+|---------------|-------------|------|----------|------|----------|
+| `dashboard.snapshot` | dashboard | sync | L0 | ❌ | JMX |
+| `dashboard.stream` | dashboard | stream | L0 | ❌ | JMX 定时采样 |
+| `jvm.info` | jvm | sync | L0 | ✅ | JMX |
+| `thread.list` | thread | sync | L0 | ✅ | ThreadMXBean |
+| `thread.stack` | thread `<id>` | sync | L0 | ❌ | ThreadMXBean |
+| `thread.deadlock` | thread -b | sync | L0 | ❌ | ThreadMXBean |
+| `thread.top` | thread -n | sync | L0 | ❌ | ThreadMXBean CPU time |
+| `env.sysprop` | sysprop | sync | L0 | ✅ | System.getProperties |
+| `env.sysenv` | sysenv | sync | L0 | ✅ | System.getenv |
+| `env.vmoption` | vmoption | sync | L0 | ✅ | RuntimeMXBean |
+| `class.search` | sc | sync | L0 | ✅ | Instrumentation |
+| `class.method` | sm | sync | L0 | ✅ | Reflection |
+| `classloader.tree` | classloader | sync | L0 | ✅ | Instrumentation |
+| `class.dump` | dump | sync | L1 | ❌ | Instrumentation |
+| `decompile.class` | jad | sync | L0 | ✅ | CFR |
+| `method.watch` | watch | stream | L1 | ❌ | ByteBuddy |
+| `method.trace` | trace | stream | L1 | ❌ | ByteBuddy |
+| `method.monitor` | monitor | stream | L1 | ❌ | ByteBuddy |
+| `stack.current` | stack | sync/stream | L1 | ❌ | ByteBuddy |
+| `timetunnel.record` | tt | stream | L1 | ❌ | 自研 |
+| `timetunnel.replay` | tt -p | sync | L1 | ❌ | 自研 |
+| `timetunnel.search` | tt -s | sync | L1 | ❌ | 自研 |
+| `memory.info` | memory | sync | L0 | ✅ | MemoryMXBean |
+| `memory.histo` | — | sync | L1 | ❌ | Instrumentation / 堆遍历 |
+| `dump.heap` | heapdump | sync | L2 | ❌ | HotSpotDiagnosticMXBean |
+| `profiler.start` | profiler start | sync | L1 | ❌ | async-profiler |
+| `profiler.stop` | profiler stop | sync | L1 | ❌ | async-profiler |
+| `profiler.status` | profiler status | sync | L0 | ❌ | async-profiler |
+| `hotswap.compile` | mc | sync | L2 | ❌ | 内存编译器 |
+| `hotswap.redefine` | redefine | sync | L2 | ❌ | Instrumentation |
+| `hotswap.retransform` | retransform | sync | L2 | ❌ | Instrumentation |
+| `static.get` | getstatic | sync | L1 | ❌ | Reflection |
+| `ognl.eval` | ognl | sync | L2 | ❌ | 沙箱表达式 |
+| `logger.list` | logger | sync | L0 | ✅ | Logback/Log4j2 |
+| `logger.setLevel` | logger | sync | L1 | ❌ | Logback/Log4j2 |
+| `mbean.info` | mbean | sync | L0 | ❌ | JMX |
+| `vmtool.getInstances` | vmtool | sync | L2 | ❌ | Instrumentation |
 
 ---
 
-## 2. 能力域分组
+## 2. 能力域分组（按排查场景）
 
-### A. JVM 观测（L0，Phase 1）
-
-```
-dashboard.*  jvm.*  thread.*  env.*  memory.info  mbean.info  logger.list
-```
-
-**页面**：JVM 仪表盘、线程分析、环境变量
-
-### B. 类与字节码（L0~L1，Phase 2）
+### A. 死锁 / 线程（Phase 2 重点）
 
 ```
-class.*  classloader.*  decompile.*  class.dump
+thread.deadlock  thread.stack  thread.top  thread.list
 ```
 
-**页面**：类浏览器、反编译查看器
+**页面**：线程 Tab + 死锁告警 + 热点线程
 
-### C. 运行时追踪（L1，Phase 3）
-
-```
-method.watch  method.trace  method.monitor  stack.current
-timetunnel.*
-```
-
-**页面**：方法追踪配置、实时日志流、调用树、时光隧道
-
-### D. 性能剖析（L1，Phase 4）
+### B. 内存异常（Phase 2 重点）
 
 ```
-profiler.*  dashboard.stream（JFR 增强）
+dashboard.*  memory.info  memory.histo  dump.heap
 ```
 
-**页面**：火焰图（speedscope）、CPU 热点
+**页面**：Dashboard 趋势 + 内存池 + histo 表
 
-### E. 内存诊断（L1~L2，Phase 4）
-
-```
-memory.histo  dump.heap
-```
-
-**页面**：内存分布、在线 heap 分析
-
-### F. 热修复（L2，Phase 4）
+### C. CPU 异常（Phase 2 重点）
 
 ```
-hotswap.*  ognl.eval  static.get  vmtool.*
+dashboard.*  jvm.info(processCpu)  thread.top  profiler.*
 ```
 
-**页面**：热部署向导（需审批）、表达式执行（默认关闭）
+**页面**：CPU 仪表盘 + 火焰图
+
+### D. 辅助诊断（已实现部分）
+
+```
+env.*  class.*  decompile.*  logger.list  jvm.info
+```
+
+### E. 动态追踪（Phase 3，按需）
+
+```
+method.watch  method.trace  timetunnel.*
+```
+
+### F. 高危 / 扩展（Phase 4+，默认不做）
+
+```
+hotswap.*  ognl.eval  dump.heap(L2 审批可选)
+```
 
 ---
 
